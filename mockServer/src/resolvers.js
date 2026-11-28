@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { loyaltyAccount } from './loyalty.js';
 import {
   benefitPrice,
@@ -544,6 +545,72 @@ const productConnection = (store, source, args = {}, options = {}) => {
   });
 };
 
+/**
+ * Products of a dynamic collection: the published products matching every rule. The mock
+ * reads category, vendor and tag rules (ids or handles, IN, ALL or NOT_IN), onSale (a variant
+ * whose offer has a struck-through price) and inStock; other rules keep every product.
+ */
+const dynamicCollectionProducts = (store, rules = []) => {
+  const idsOf = (rule, typename) => [
+    ...(rule.ids ?? []),
+    ...(rule.handles ?? []).map((handle) => store.byHandle(typename, handle)?.id),
+  ].filter(Boolean);
+  const setMatches = (rule, values) => {
+    if (!rule) return true;
+    const wanted = idsOf(rule.ids || rule.handles ? rule : {}, rule.__typename);
+    const has = (id) => values.includes(id);
+    if (rule.operator === 'NOT_IN') return !wanted.some(has);
+    if (rule.operator === 'ALL') return wanted.every(has);
+    return wanted.some(has);
+  };
+  const variantsOf = (product) =>
+    (product.variantIds ?? []).map((id) => store.get(id)).filter(Boolean);
+  const onSale = (variant) => {
+    const { price, compareAtPrice } = listingOffer(store, variant);
+    return Boolean(
+      price &&
+        compareAtPrice &&
+        Number(compareAtPrice.amount) > Number(price.amount)
+    );
+  };
+  return store.state.products.filter((product) =>
+    rules.every((rule) => {
+      if (rule.category)
+        return setMatches(
+          { ...rule.category, __typename: 'Category' },
+          product.categoryIds ?? []
+        );
+      if (rule.vendor)
+        return setMatches({ ...rule.vendor, __typename: 'Vendor' }, [
+          product.vendor?.id,
+        ]);
+      if (rule.tag)
+        return setMatches(
+          { ...rule.tag, __typename: 'Tag' },
+          (product.tags ?? []).flatMap((tag) => [tag.id, tag.handle])
+        );
+      if (rule.onSale) return variantsOf(product).some(onSale);
+      if (typeof rule.inStock === 'boolean')
+        return product.availableForSale === rule.inStock;
+      return true;
+    })
+  );
+};
+
+/** The biggest share of a product's variants' struck-through price taken off, 0 to 1. */
+const discountShare = (store, product) =>
+  Math.max(
+    0,
+    ...(product.variantIds ?? []).map((id) => {
+      const variant = store.get(id);
+      if (!variant) return 0;
+      const { price, compareAtPrice } = listingOffer(store, variant);
+      const before = Number(compareAtPrice?.amount);
+      const after = Number(price?.amount);
+      return before > after ? (before - after) / before : 0;
+    })
+  );
+
 const contentViewerEngagement = (store, content, context) => {
   const viewerKey = context.customer?.id ?? 'anonymous-viewer';
   const vote = store.state.reviewContentVotes.find(
@@ -652,6 +719,22 @@ const specialFields = (store) => ({
       (collection.productIds ?? []).map((id) => store.get(id)).filter(Boolean),
       args
     ),
+
+  // DISCOUNT_DESC orders by the biggest discount first; the rest of the sorts as any listing.
+  'DynamicCollection.products': (collection, args) => {
+    const products = dynamicCollectionProducts(store, collection.rulesInput);
+    if (args.sort !== 'DISCOUNT_DESC')
+      return productConnection(store, products, args, { query: args.query });
+    const byDiscount = [...products].sort(
+      (left, right) => discountShare(store, right) - discountShare(store, left)
+    );
+    return productConnection(
+      store,
+      byDiscount,
+      { ...args, sort: 'MANUAL' },
+      { query: args.query }
+    );
+  },
 
   'Vendor.products': (vendor, args) =>
     productConnection(
@@ -1036,6 +1119,17 @@ const queryResolvers = (store) => ({
   collection: (_, { id }) =>
     store.get(id)?.__typename === 'Collection' ? store.get(id) : null,
   collectionByHandle: (_, { handle }) => store.byHandle('Collection', handle),
+  // A selection of products by rules: no labels for the rules in the mock (null), a hash of
+  // the rules as given.
+  dynamicCollection: (_, { rules }) => ({
+    __typename: 'DynamicCollection',
+    rulesHash: createHash('sha256')
+      .update(JSON.stringify(rules ?? []))
+      .digest('hex')
+      .slice(0, 32),
+    rules: null,
+    rulesInput: rules ?? [],
+  }),
   categories: (_, args) => connection(store.state.categories, args),
   vendor: (_, { id }) => visibleVendor(store, store.get(id)),
   vendorByHandle: (_, { handle }) =>
