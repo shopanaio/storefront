@@ -9003,6 +9003,7 @@ __metadata:
     react-animate-height: "npm:^3.2.3"
     react-dom: "npm:19.2.0"
     react-hook-form: "npm:^7.56.2"
+    react-icons: "npm:^5.5.0"
     react-infinite-scroller: "npm:^1.2.6"
     react-lazy-load-image-component: "npm:^1.6.3"
     react-responsive: "npm:^10.0.1"
