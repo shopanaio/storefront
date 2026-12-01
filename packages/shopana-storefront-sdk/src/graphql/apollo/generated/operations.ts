@@ -4366,7 +4366,6 @@ export type LoyaltyOpportunityState =
   | 'LIMIT_REACHED';
 
 export type LoyaltyOpportunityType =
-  | 'BIRTHDAY'
   | 'CUSTOM'
   | 'LOGIN'
   | 'PURCHASE'

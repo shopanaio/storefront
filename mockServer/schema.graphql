@@ -9162,7 +9162,6 @@ enum LoyaltyOpportunityType @join__type(graph: LISTING_STOREFRONT)  @join__type(
   SIGNUP @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
   REVIEW @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
   REFERRAL @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
-  BIRTHDAY @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
   LOGIN @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
   SUBSCRIPTION_RENEWAL @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
   CUSTOM @join__enumValue(graph: LISTING_STOREFRONT)  @join__enumValue(graph: LOYALTY_STOREFRONT)
