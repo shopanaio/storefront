@@ -31,11 +31,26 @@ export function hasReadyReplicas(summary, replicas) {
   );
 }
 
+export function validateImagePlatform(manifest, architecture) {
+  const entries = Array.isArray(manifest) ? manifest : [manifest];
+  if (
+    !entries.some(
+      (entry) =>
+        entry.Descriptor?.platform?.os === 'linux' &&
+        entry.Descriptor.platform.architecture === architecture
+    )
+  ) {
+    fail(`Theme digest does not contain linux/${architecture}.`);
+  }
+}
+
 // Deliberately do not source a shell file: deploy inputs must never execute code.
 export function parseEnv(source) {
   const values = {};
   const required = [
     'THEME_IMAGE',
+    'IMAGE_ARCHITECTURE',
+    'STOREFRONT_API_SERVICE',
     'CLOUDFLARED_IMAGE',
     'BACKEND_NETWORK',
     'TUNNEL_SECRET',
@@ -50,6 +65,9 @@ export function parseEnv(source) {
   const optional = [
     'STATIC_STORE',
     'STATIC_ENDPOINT',
+    'STATIC_REGION',
+    'STATIC_COORDINATOR_URL',
+    'THEME_REPLICAS',
     // Pages the coordinator renders at once on its node.
     'STATIC_RENDER_CONCURRENCY',
     // Step B: the zone whose CDN tags the coordinator purges.
@@ -71,8 +89,21 @@ export function parseEnv(source) {
   for (const key of required) {
     if (!values[key]) fail(`Missing ${key} in deploy.env`);
   }
+  if (!['amd64', 'arm64'].includes(values.IMAGE_ARCHITECTURE))
+    fail('IMAGE_ARCHITECTURE must be amd64 or arm64.');
+  if (
+    !['gateway-storefront', 'router-storefront'].includes(
+      values.STOREFRONT_API_SERVICE
+    )
+  )
+    fail(
+      'STOREFRONT_API_SERVICE must be gateway-storefront or router-storefront.'
+    );
   // Set either way: `docker stack deploy` must not take them from the operator's shell.
   for (const key of optional) values[key] ??= '';
+  values.THEME_REPLICAS ||= '2';
+  if (!/^[12]$/.test(values.THEME_REPLICAS))
+    fail('THEME_REPLICAS must be 1 or 2.');
   if (values.STATIC_ENDPOINT && !values.STATIC_STORE)
     fail('STATIC_ENDPOINT without STATIC_STORE: set both or neither.');
   if (values.STATIC_STORE) {
@@ -258,7 +289,7 @@ export async function verifyHeadlessOAuth(values, fetcher = fetch) {
 
 export function validateBackend(gateway, runtime, traefik, networkId, values) {
   for (const [name, service] of [
-    ['gateway-storefront', gateway],
+    ['storefront ingress', gateway],
     ['runtime-core-api', runtime],
     ['traefik', traefik],
   ]) {
@@ -443,11 +474,28 @@ async function main() {
       node.Status.State === 'ready' &&
       node.Spec.Availability === 'active' &&
       node.Description.Platform.OS === 'linux' &&
-      ['amd64', 'x86_64'].includes(node.Description.Platform.Architecture)
+      (settings.IMAGE_ARCHITECTURE === 'arm64'
+        ? ['arm64', 'aarch64']
+        : ['amd64', 'x86_64']
+      ).includes(node.Description.Platform.Architecture)
   );
   if (eligible.length < 3)
     fail(
-      'At least three ready, active linux/amd64 nodes are required for start-first connector updates.'
+      `At least three ready, active linux/${settings.IMAGE_ARCHITECTURE} nodes are required for start-first connector updates.`
+    );
+  if (
+    !eligible.some((node) => node.Spec.Labels?.['shopana.runtime'] === 'theme')
+  )
+    fail('A ready theme node matching IMAGE_ARCHITECTURE is required.');
+  const staticNodes = eligible.filter(
+    (node) => node.Spec.Labels?.['shopana.static'] === 'true'
+  );
+  if (
+    staticNodes.length !== 1 ||
+    staticNodes[0].Spec.Labels?.['shopana.runtime'] !== 'theme'
+  )
+    fail(
+      'Label exactly one theme node shopana.static=true for the coordinator volume.'
     );
   const network = JSON.parse(
     docker('network', 'inspect', settings.BACKEND_NETWORK)
@@ -458,7 +506,7 @@ async function main() {
     docker(
       'service',
       'inspect',
-      `shopana-${profile}-app_gateway-storefront`,
+      `shopana-${profile}-app_${settings.STOREFRONT_API_SERVICE}`,
       `shopana-${profile}-app_runtime-core-api`,
       `shopana-${profile}-platform_traefik`
     )
@@ -502,14 +550,19 @@ async function main() {
     )[0];
     if (
       cached.Os !== 'linux' ||
-      cached.Architecture !== 'amd64' ||
+      cached.Architecture !== settings.IMAGE_ARCHITECTURE ||
       !cached.RepoDigests?.includes(settings.THEME_IMAGE)
     )
       fail(
-        'The exact linux/amd64 digest must be preloaded on the manager and every eligible node.'
+        `The exact linux/${settings.IMAGE_ARCHITECTURE} digest must be preloaded on the manager and every eligible node.`
       );
   } else {
-    docker('manifest', 'inspect', settings.THEME_IMAGE);
+    validateImagePlatform(
+      JSON.parse(
+        docker('manifest', 'inspect', '--verbose', settings.THEME_IMAGE)
+      ),
+      settings.IMAGE_ARCHITECTURE
+    );
   }
   console.log(
     `Preflight passed: ${context}, existing Swarm, ${eligible.length} nodes, ${settings.BACKEND_NETWORK}, separate stack ${stack}.`
@@ -584,7 +637,7 @@ async function main() {
   );
   console.log(`Deployed ${stack}; waiting up to 10 minutes for its services.`);
   const replicas = {
-    [`${stack}_theme`]: '2/2',
+    [`${stack}_theme`]: `${settings.THEME_REPLICAS}/${settings.THEME_REPLICAS}`,
     [`${stack}_cloudflared`]: '2/2',
     [`${stack}_theme-static`]: '1/1',
   };
