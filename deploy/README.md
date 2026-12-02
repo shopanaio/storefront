@@ -505,3 +505,24 @@ API token Cloudflare в контейнеры не передаётся.
 - [Cache Rules: 10 правил на Free](https://developers.cloudflare.com/cache/how-to/cache-rules/)
 - [WAF custom rules: доступность и Managed Challenge](https://developers.cloudflare.com/waf/custom-rules/)
 - [Bot Fight Mode и ограничения исключений](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/)
+
+## Vultr и AWS: архитектура и вход Storefront
+
+В `deploy.env` явно задаются `IMAGE_ARCHITECTURE=amd64` для Vultr или `arm64` для AWS
+Graviton и `STOREFRONT_API_SERVICE=router-storefront` для Rust Router либо
+`gateway-storefront` для Node Gateway. Preflight проверяет ноды выбранной архитектуры,
+а в режиме `--preloaded` — архитектуру конкретного digest. Проверки overlay, доверенных
+proxy hops и канонического IAM origin применяются к обоим движкам.
+
+Для трёх Vultr VM по $24 профиль
+`deploy/environments/stage/vultr.env.example` задаёт одну реплику темы и отдельный
+`theme-static` с concurrency 1. Обе задачи закрепляются за нодой `shopana.runtime=theme`,
+которой также назначается `shopana.static=true`. `THEME_REPLICAS` поддерживает 1 или 2;
+проверка схождения стека использует это значение. `STATIC_REGION` передаётся обеим задачам:
+для Neon S3 — `eu-central-1`, для AWS S3 — регион бакета.
+
+Workflow темы выбирает нативный runner по архитектуре и использует framework из ветки
+`phl/storefront-followup`.
+Теги содержат архитектуру, поэтому сборки AMD64 и ARM64 не перезаписывают друг друга.
+Точный commit framework записывается в metadata и тег; digest образа переносится
+в `THEME_IMAGE` только после успешной сборки и runtime smoke.

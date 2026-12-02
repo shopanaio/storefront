@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   parseEnv,
+  validateImagePlatform,
   requestFullBuild,
   smoke,
   validateStaticEnv,
@@ -43,6 +44,8 @@ test('Docker replica limits do not hide a converged stack', () => {
 });
 
 const env = `THEME_IMAGE=ghcr.io/shopanaio/theme@sha256:${'a'.repeat(64)}
+IMAGE_ARCHITECTURE=amd64
+STOREFRONT_API_SERVICE=router-storefront
 CLOUDFLARED_IMAGE=cloudflare/cloudflared:2026.10.2
 BACKEND_NETWORK=shopana-stage-edge
 TUNNEL_SECRET=theme-tunnel-v1
@@ -95,6 +98,59 @@ test('deploy inputs reject shell expansion, unknown and duplicate assignments', 
 
 test('valid same-origin runtime settings pass', () =>
   validateRuntime(values, outputs));
+
+test('deploy selects architecture, Rust ingress and one theme replica explicitly', () => {
+  const parsed = parseEnv(
+    `${env}\nTHEME_REPLICAS=1\nSTATIC_REGION=eu-central-1`
+  );
+  assert.equal(parsed.IMAGE_ARCHITECTURE, 'amd64');
+  assert.equal(parsed.STOREFRONT_API_SERVICE, 'router-storefront');
+  assert.equal(parsed.THEME_REPLICAS, '1');
+  assert.equal(parsed.STATIC_REGION, 'eu-central-1');
+  assert.equal(
+    parseEnv(`${env}\nSTATIC_COORDINATOR_URL=http://theme-static:3100`)
+      .STATIC_COORDINATOR_URL,
+    'http://theme-static:3100'
+  );
+  assert.equal(
+    parseEnv(
+      env.replace('IMAGE_ARCHITECTURE=amd64', 'IMAGE_ARCHITECTURE=arm64')
+    ).IMAGE_ARCHITECTURE,
+    'arm64'
+  );
+  assert.throws(
+    () =>
+      parseEnv(
+        env.replace('IMAGE_ARCHITECTURE=amd64', 'IMAGE_ARCHITECTURE=other')
+      ),
+    /IMAGE_ARCHITECTURE/
+  );
+  assert.throws(
+    () =>
+      parseEnv(
+        env.replace(
+          'STOREFRONT_API_SERVICE=router-storefront',
+          'STOREFRONT_API_SERVICE=runtime-core-api'
+        )
+      ),
+    /STOREFRONT_API_SERVICE/
+  );
+});
+
+test('theme digest platform must match the selected deployment architecture', () => {
+  const manifest = {
+    Descriptor: { platform: { os: 'linux', architecture: 'arm64' } },
+  };
+  validateImagePlatform(manifest, 'arm64');
+  assert.throws(() => validateImagePlatform(manifest, 'amd64'), /linux\/amd64/);
+  validateImagePlatform(
+    [
+      manifest,
+      { Descriptor: { platform: { os: 'linux', architecture: 'amd64' } } },
+    ],
+    'amd64'
+  );
+});
 
 test('private Headless tokens and incomplete OAuth settings are rejected without exposing values', () => {
   assert.throws(
