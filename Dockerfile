@@ -23,12 +23,26 @@ RUN THEME_PACKAGE=$(node -p "require('./themes/' + process.env.STOREFRONT_THEME 
     yarn cache clean --all && \
     mkdir -p "themes/$STOREFRONT_THEME/node_modules"
 
+# Сохраняем цели production workspace symlinks, включая SDK статического runtime.
+FROM production-dependencies AS runtime-workspaces
+RUN --mount=type=bind,from=production-dependencies,source=/app,target=/workspace,ro <<'SH'
+set -eu
+mkdir -p /runtime
+cd /workspace
+find packages vendor/carrier-api \
+    -type d -name node_modules -prune -exec cp -a --parents '{}' /runtime/ \; \
+    -o -type d -name dist -prune -exec cp -a --parents '{}' /runtime/ \; \
+    -o -type f -name package.json -exec cp -a --parents '{}' /runtime/ \;
+test -s /runtime/packages/shopana-storefront-sdk/dist/index.js
+SH
+
 FROM node:24-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS runtime
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000
 WORKDIR /app
 COPY --from=production-dependencies /app/node_modules ./node_modules
+COPY --from=runtime-workspaces /runtime/ ./
 # Preserve the patch-package changes even if focusing dependencies relinks this package.
 COPY --from=build /app/node_modules/antd-style ./node_modules/antd-style
 ARG STOREFRONT_THEME=brand-bite-crunch
