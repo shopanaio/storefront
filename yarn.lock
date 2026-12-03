@@ -9010,6 +9010,7 @@ __metadata:
     react-router: "npm:8.5.1"
     remirror: "npm:^3.0.3"
     rxjs: "npm:^7.8.2"
+    sharp: "npm:0.34.5"
     storybook: "npm:10.1.0"
     swiper: "npm:^12.0.3"
     typescript: "npm:^5.8.3"
@@ -24169,7 +24170,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sharp@npm:^0.34.4":
+"sharp@npm:0.34.5, sharp@npm:^0.34.4":
   version: 0.34.5
   resolution: "sharp@npm:0.34.5"
   dependencies:
