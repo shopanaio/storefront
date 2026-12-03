@@ -42,6 +42,11 @@ export interface ResponsiveDialogProps extends DomAttributes {
   width?: number;
   /** Shows the close button, of the modal and of the sheet (which drags down too). */
   closable?: boolean;
+  /**
+   * Whether pressing the mask, Escape or dragging the sheet down closes it; `true` by default.
+   * Without it the dialog closes by its close button alone.
+   */
+  dismissible?: boolean;
   /** Below it the dialog is a bottom sheet; `md` by default. */
   breakpoint?: Breakpoint;
   /**
@@ -70,6 +75,7 @@ export const ResponsiveDialog = ({
   children,
   width = 440,
   closable = true,
+  dismissible = true,
   breakpoint = 'md',
   zIndex: zIndexProp,
   className,
@@ -123,6 +129,7 @@ export const ResponsiveDialog = ({
         title={title}
         footer={footer}
         showCloseButton={closable}
+        dismissible={dismissible}
         placement="bottom"
         breakpoint={breakpoint}
         classNames={{
@@ -156,6 +163,8 @@ export const ResponsiveDialog = ({
     centered: true,
     width,
     closable,
+    maskClosable: dismissible,
+    keyboard: dismissible,
     destroyOnHidden: true,
     transitionName: fade,
     maskTransitionName: fade,

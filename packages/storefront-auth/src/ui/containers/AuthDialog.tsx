@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { discardPendingAuthAction } from '../../react/authActions';
 import { AuthFlow, type AuthFlowProps } from '../flow/AuthFlow';
+import type { FlowScreenName } from '../flow/navigation';
 import { AuthIntlProvider } from '../i18n/AuthIntlProvider';
 import { CardHeader } from './Headers';
 import { AuthDialogSurface, AuthDrawerSurface } from './surfaces';
@@ -41,6 +42,11 @@ export const AuthDialog = ({
     if (open) setSession((value) => value + 1);
   }
 
+  // A code on its way: a stray drag, press or Escape must not lose it, the close button alone
+  // closes. Every other screen closes as any dialog does.
+  const [screen, setScreen] = useState<FlowScreenName | null>(null);
+  const dismissible = screen !== 'code';
+
   // Closed by the buyer, not by signing in: the action that asked for the sign-in is dropped.
   const dismiss = () => {
     discardPendingAuthAction();
@@ -53,6 +59,7 @@ export const AuthDialog = ({
       {...flowProps}
       context={context}
       renderHeader={header}
+      onScreenChange={setScreen}
       onCompleted={() => {
         onCompleted?.();
         onClose();
@@ -63,7 +70,11 @@ export const AuthDialog = ({
   if (presentation === 'drawer') {
     return (
       <AuthIntlProvider>
-        <AuthDrawerSurface open={open} onClose={dismiss}>
+        <AuthDrawerSurface
+          open={open}
+          onClose={dismiss}
+          dismissible={dismissible}
+        >
           {flow(renderHeader)}
         </AuthDrawerSurface>
       </AuthIntlProvider>
@@ -71,7 +82,7 @@ export const AuthDialog = ({
   }
 
   return (
-    <AuthDialogSurface open={open} onClose={dismiss}>
+    <AuthDialogSurface open={open} onClose={dismiss} dismissible={dismissible}>
       {flow(
         renderHeader ??
           ((navigation) => (

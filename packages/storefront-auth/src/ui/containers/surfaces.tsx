@@ -31,12 +31,15 @@ export const AuthDrawerSurface = ({
   onClose,
   width,
   breakpoint = DRAWER_BREAKPOINT,
+  dismissible = true,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   width?: number;
   breakpoint?: Breakpoint;
+  /** Whether a drag, the overlay or Escape closes it; else the close button alone does. */
+  dismissible?: boolean;
   children: ReactNode;
 }) => {
   const { styles } = useStyles();
@@ -49,8 +52,7 @@ export const AuthDrawerSurface = ({
       onClose={onClose}
       breakpoint={breakpoint}
       width={width}
-      // A code on its way: a stray drag or press must not lose it, the close button alone closes.
-      dismissible={false}
+      dismissible={dismissible}
       // A short form: over the keyboard as tall as its content.
       keyboardHeight="content"
       aria-labelledby={titleId}
@@ -81,10 +83,13 @@ export const AuthDrawerSurface = ({
 export const AuthDialogSurface = ({
   open,
   onClose,
+  dismissible = true,
   children,
 }: {
   open: boolean;
   onClose: () => void;
+  /** Whether the mask, Escape or a drag closes it; else the close button alone does. */
+  dismissible?: boolean;
   children: ReactNode;
 }) => {
   const { styles, cx } = useStyles();
@@ -95,6 +100,7 @@ export const AuthDialogSurface = ({
         open={open}
         onClose={onClose}
         breakpoint={DIALOG_BREAKPOINT}
+        dismissible={dismissible}
       >
         <div className={cx(styles.dialog, styles.dialogInSheet)}>
           {children}
@@ -107,6 +113,7 @@ export const AuthDialogSurface = ({
       open={open}
       onClose={onClose}
       breakpoint={DIALOG_BREAKPOINT}
+      dismissible={dismissible}
     >
       <div className={styles.dialog}>{children}</div>
     </ResponsiveDialog>

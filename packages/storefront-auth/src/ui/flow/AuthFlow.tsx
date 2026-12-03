@@ -1,6 +1,6 @@
 'use client';
 
-import type { ComponentType, ReactNode } from 'react';
+import { useEffect, type ComponentType, type ReactNode } from 'react';
 import { AuthIntlProvider } from '../i18n/AuthIntlProvider';
 import type { FlowScreenName } from './navigation';
 import {
@@ -20,6 +20,8 @@ export interface AuthFlowProps extends AuthFlowOptions {
   renderHeader?: (navigation: AuthFlowNavigation) => ReactNode;
   /** Components of its own for some screens; they get the same props as the default ones. */
   screens?: Partial<AuthFlowScreens>;
+  /** Called with the screen the flow shows, on the first and on every change. */
+  onScreenChange?: (name: FlowScreenName) => void;
 }
 
 /**
@@ -34,8 +36,16 @@ export function AuthFlow(props: AuthFlowProps) {
   );
 }
 
-function AuthFlowScreens({ renderHeader, screens, ...options }: AuthFlowProps) {
+function AuthFlowScreens({
+  renderHeader,
+  screens,
+  onScreenChange,
+  ...options
+}: AuthFlowProps) {
   const { view, navigation } = useAuthFlow(options);
+  useEffect(() => {
+    onScreenChange?.(view.name);
+  }, [view.name, onScreenChange]);
   return (
     // A host may render the flow inside its own form (the checkout) or portal it out of one:
     // the submits of the sign-in never reach the host's form.
