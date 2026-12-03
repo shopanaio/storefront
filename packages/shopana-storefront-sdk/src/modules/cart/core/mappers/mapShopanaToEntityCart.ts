@@ -170,6 +170,13 @@ const mapLine = (line: ApiLine): model.ConfirmedCartLine => {
           : null,
       },
     })),
+    gift: line.gift
+      ? {
+          promotion: line.gift.promotion
+            ? mapStorefrontPromotion(line.gift.promotion)
+            : null,
+        }
+      : null,
     cost: {
       unitPrice: toMoney(line.cost.unitPrice),
       compareAtUnitPrice: line.cost.compareAtUnitPrice
@@ -299,6 +306,15 @@ export function mapShopanaCheckoutToEntityCart(
       promotion: applied.promotion
         ? mapStorefrontPromotion(applied.promotion)
         : null,
+    })),
+    gifts: checkout.gifts.map((gift) => ({
+      promotionId: gift.promotionId,
+      promotion: gift.promotion ? mapStorefrontPromotion(gift.promotion) : null,
+      title: gift.title,
+      entitledQuantity: gift.entitledQuantity,
+      createdQuantity: gift.createdQuantity,
+      shortage: gift.shortage ?? null,
+      lineIds: gift.lines.map((line) => line.id),
     })),
     cost: {
       subtotalAmount: toMoney(checkout.cost.subtotalAmount),

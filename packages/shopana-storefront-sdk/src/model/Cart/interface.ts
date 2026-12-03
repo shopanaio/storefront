@@ -64,6 +64,44 @@ export interface ConfirmedCartLine extends CartLineBase {
   currentlyNotInStock: boolean;
   /** Discounts that make up `cost.discountAmount`, in the order pricing applied them. */
   discountAllocations: CartDiscountAllocation[];
+  /**
+   * The promotion gift this line is; null for a purchased line. A gift line is free and only
+   * its promotion changes it: removing it declines the gifts of the promotion, and
+   * `useSelectCartGift` chooses another gift or returns a declined one.
+   */
+  gift: CartLineGift | null;
+}
+
+/** Marks a cart line as the gift of a promotion. */
+export interface CartLineGift {
+  /** Null once the discount is deleted. */
+  promotion: StorefrontPromotion | null;
+}
+
+/**
+ * Gift state of a promotion that entitles a gift or has a gift decision of the buyer. Hidden
+ * promotions and promotions applied by a code have one too.
+ */
+export interface CartGift {
+  /** ID of the promotion for `useSelectCartGift`; set even when `promotion` is null. */
+  promotionId: string;
+  /** Null once the discount is deleted. */
+  promotion: StorefrontPromotion | null;
+  /** Buyer-facing promotion headline. */
+  title: string;
+  /** Gift units the met requirement entitles. */
+  entitledQuantity: number;
+  /** Gift units in the gift lines of the promotion. */
+  createdQuantity: number;
+  /**
+   * Why fewer gifts are in the cart than entitled, e.g. `DISMISSED` after the buyer removed the
+   * gift; null when every entitled unit is there.
+   */
+  shortage:
+    | import('../../graphql/apollo/generated/operations').CheckoutGiftShortageReason
+    | null;
+  /** Gift lines of the promotion. */
+  lineIds: readonly string[];
 }
 
 /**
@@ -310,6 +348,8 @@ export interface Cart {
   /** Null when no free shipping is possible for this buyer and cart. */
   freeShippingProgress: CartFreeShippingProgress | null;
   appliedPromotions: CartAppliedPromotion[];
+  /** Gift state by promotion; empty until the cart is priced. */
+  gifts: CartGift[];
   cost: {
     subtotalAmount: Money;
     totalAmount: Money;

@@ -23,6 +23,7 @@ function createCart(): model.Cart {
     promotionProgress: [],
     freeShippingProgress: null,
     appliedPromotions: [],
+    gifts: [],
     cost: {
       subtotalAmount: { amount: 10, currencyCode: 'USD' },
       totalAmount: { amount: 10, currencyCode: 'USD' },

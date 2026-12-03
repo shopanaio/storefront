@@ -277,6 +277,11 @@ export type Checkout = Node & {
    */
   readonly freeShippingProgress?: Maybe<CheckoutFreeShippingProgress>;
   /**
+   * Gift state of every promotion that entitles a gift or has a gift decision of the buyer,
+   * including hidden promotions and promotions applied by a code.
+   */
+  readonly gifts: ReadonlyArray<CheckoutGift>;
+  /**
    * Whether the current buyer may fill in and place this checkout. False for a buyer who is not
    * signed in while the store requires an account; such a buyer signs in first.
    */
@@ -956,6 +961,52 @@ export type CheckoutFreeShippingSource =
   /** A free shipping benefit of the customer's loyalty tier. */
   | 'LOYALTY_TIER';
 
+/**
+ * Gift state of one promotion that entitles a gift or has a gift decision of the buyer. Hidden
+ * promotions and promotions applied by a code have one too.
+ */
+export type CheckoutGift = {
+  readonly __typename: 'CheckoutGift';
+  /** Gift units in the gift lines of the promotion. */
+  readonly createdQuantity: Scalars['Int']['output'];
+  /** Gift units the met requirement entitles. */
+  readonly entitledQuantity: Scalars['Int']['output'];
+  /** Gift lines of the promotion. */
+  readonly lines: ReadonlyArray<CheckoutLine>;
+  /** Buyer-facing view of the promotion; null once the discount is deleted. */
+  readonly promotion?: Maybe<StorefrontPromotion>;
+  /** ID of the promotion for checkoutGiftSelect; available even when promotion is null. */
+  readonly promotionId: Scalars['ID']['output'];
+  /** Null when every entitled gift unit is in the checkout. */
+  readonly shortage?: Maybe<CheckoutGiftShortageReason>;
+  /** Buyer-facing promotion headline. */
+  readonly title: Scalars['String']['output'];
+};
+
+/** Input data for choosing the gift of a promotion. */
+export type CheckoutGiftSelectInput = {
+  /** Identifier of the checkout on which the operation is performed. */
+  readonly checkoutId: Scalars['ID']['input'];
+  /** ID of the gift promotion, as CheckoutGift.promotionId gives it. */
+  readonly promotionId: Scalars['ID']['input'];
+  /** Variant chosen as the gift; null returns the automatic choice. */
+  readonly purchasableId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+/**
+ * Why a promotion created fewer gifts than it entitles. When several reasons apply, the first one in
+ * this order is reported.
+ */
+export type CheckoutGiftShortageReason =
+  /** The buyer chooses the gift: the promotion offers a category and no gift is chosen yet. */
+  | 'AWAITING_SELECTION'
+  /** The buyer removed the gift; choosing a gift with checkoutGiftSelect returns it. */
+  | 'DISMISSED'
+  /** The checkout has no room for another line. */
+  | 'LINE_LIMIT'
+  /** No gift is in stock. */
+  | 'OUT_OF_STOCK';
+
 export type CheckoutIssue = {
   readonly __typename: 'CheckoutIssue';
   readonly code: Scalars['String']['output'];
@@ -1005,6 +1056,12 @@ export type CheckoutLine = Node & {
    * discounts and promo codes alike.
    */
   readonly discountAllocations: ReadonlyArray<CheckoutDiscountAllocation>;
+  /**
+   * The promotion gift this line is; null for a purchased line. A gift line is free, has no
+   * children, and its quantity and item change only through its promotion: remove it to decline
+   * the gifts of the promotion, or choose another gift with checkoutGiftSelect.
+   */
+  readonly gift?: Maybe<CheckoutLineGift>;
   /** Global unique identifier for the checkout line. */
   readonly id: Scalars['ID']['output'];
   /** Image of the purchasable resolved by the Media subgraph. */
@@ -1064,6 +1121,13 @@ export type CheckoutLineCost = {
   readonly totalAmount: Money;
   /** The current price per unit before discounts are applied (may differ from compareAt price if on sale). */
   readonly unitPrice: Money;
+};
+
+/** Marks a checkout line as the gift of a promotion. */
+export type CheckoutLineGift = {
+  readonly __typename: 'CheckoutLineGift';
+  /** Buyer-facing view of the promotion; null once the discount is deleted. */
+  readonly promotion?: Maybe<StorefrontPromotion>;
 };
 
 /** Price adjustment configuration applied to a child line item. */
@@ -3524,6 +3588,8 @@ export type FacetValueKind = 'GROUP' | 'SOURCE';
  */
 export type Filter = {
   readonly __typename: 'Filter';
+  /** Handle корня для режима ROOT_CHILDREN; null у остальных фильтров. */
+  readonly categoryRootHandle?: Maybe<Scalars['String']['output']>;
   /**
    * The configured canonical facet represented by this filter.
    * Null only for category navigation.
@@ -3679,7 +3745,9 @@ export type ListingCategoryLevel =
    */
   | 'COMMON_ANCESTOR'
   /** Published leaf categories under the parent, each counted by its own products. */
-  | 'LEAVES';
+  | 'LEAVES'
+  /** Прямые дети всех опубликованных корней, отдельный Filter на каждый корень. */
+  | 'ROOT_CHILDREN';
 
 /** Options of the CATEGORY filter group. Ignored when CATEGORY is not in groups. */
 export type ListingCategoryOptions = {
@@ -3689,6 +3757,8 @@ export type ListingCategoryOptions = {
    * CHILDREN and COMMON_ANCESTOR, which return every child with matching products.
    */
   readonly limit?: InputMaybe<Scalars['Int']['input']>;
+  /** Явная исходная динамическая область только категорий; остальные фильтры connection сохраняются. */
+  readonly rules?: InputMaybe<ReadonlyArray<DynamicCollectionRuleInput>>;
 };
 
 export type ListingFilterGroup =
@@ -3741,7 +3811,9 @@ export type ListingFilterInput = {
    * not published to the storefront matches no product.
    *
    * With promotionRole the filter is a link from the promotion instead: products with a
-   * variant in that role, for promotions of any placement, the cart-only ones included.
+   * variant in that role, for promotions of any placement, the cart-only ones included. The
+   * BENEFIT role also holds the free gifts of a Buy X Get Y promotion out of categories when the
+   * promotion is hidden, by code or for some buyers: the buyer picks such a gift from this list.
    * Always applied: the PROMOTION facet does not need to be in the facet set of the scope.
    */
   readonly promotionId?: InputMaybe<Scalars['ID']['input']>;
@@ -3819,6 +3891,19 @@ export type ListingSaleFilter =
    * target of a storefront promotion, conditional ones included.
    */
   | 'ON_SALE';
+
+/** Exactly one category, collection or vendor; without scope, all store products. */
+export type ListingScopeInput = {
+  readonly category?: InputMaybe<ListingScopeReferenceInput>;
+  readonly collection?: InputMaybe<ListingScopeReferenceInput>;
+  readonly vendor?: InputMaybe<ListingScopeReferenceInput>;
+};
+
+/** Exactly one global id or handle of a Catalog entity. */
+export type ListingScopeReferenceInput = {
+  readonly handle?: InputMaybe<Scalars['String']['input']>;
+  readonly id?: InputMaybe<Scalars['ID']['input']>;
+};
 
 /**
  * Deterministic storefront product sorting.
@@ -4678,6 +4763,12 @@ export type Mutation = {
   readonly checkoutDeliveryRecipientsRemove: CheckoutMutationPayload;
   /** Updates recipients for delivery groups. */
   readonly checkoutDeliveryRecipientsUpdate: CheckoutMutationPayload;
+  /**
+   * Chooses the gift of a promotion and returns a declined gift. Without purchasableId the gift is
+   * chosen automatically again. Fails with CHECKOUT_GIFT_NOT_AVAILABLE when the purchasable cannot be
+   * the gift of the promotion or is out of stock; the checkout then stays unchanged.
+   */
+  readonly checkoutGiftSelect: CheckoutMutationPayload;
   /** Updates the language/locale of the checkout (affects localization and formatting). */
   readonly checkoutLanguageCodeUpdate: CheckoutMutationPayload;
   /** Adds an item to an existing checkout. */
@@ -4951,6 +5042,14 @@ export type MutationCheckoutDeliveryRecipientsRemoveArgs = {
  */
 export type MutationCheckoutDeliveryRecipientsUpdateArgs = {
   input: CheckoutDeliveryRecipientsUpdateInput;
+};
+
+/**
+ * Catalog storefront mutations are intentionally empty. Catalog authoring belongs
+ * to the Admin API; buyer-side mutations are owned by cart and checkout services.
+ */
+export type MutationCheckoutGiftSelectArgs = {
+  input: CheckoutGiftSelectInput;
 };
 
 /**
@@ -6799,7 +6898,6 @@ export type Product = Node & {
    */
   readonly frequentlyBoughtTogether: ProductRecommendationConnection;
   readonly handle: Scalars['String']['output'];
-  /** Globally unique Product ID. */
   readonly id: Scalars['ID']['output'];
   /**
    * Loyalty values ready for rendering on a product card or product page.
@@ -6922,9 +7020,10 @@ export type ProductVariantsArgs = {
 };
 
 /**
- * A product as listing surfaces show it: content from Catalog at request time, price,
- * availability, rating and media links as of the last listing indexing. The price is
- * informational: the cart prices the line again.
+ * A storefront product card referenced by a wishlist item.
+ *
+ * The Customers subgraph stores only the product ID and does not resolve
+ * ProductCard entities. Card data is provided by the Listing subgraph.
  */
 export type ProductCard = {
   readonly __typename: 'ProductCard';
@@ -6934,11 +7033,7 @@ export type ProductCard = {
   /** The first media of the product gallery. */
   readonly featuredMedia?: Maybe<Media>;
   readonly handle: Scalars['String']['output'];
-  /**
-   * Opaque id of the card: the product and, when the source fixed one, the variant.
-   * A card without a variant and a card of the same product with a variant are
-   * different records of the client cache.
-   */
+  /** Opaque ProductCard ID. */
   readonly id: Scalars['ID']['output'];
   /**
    * Media of the product gallery. Cursors of ProductCard.media and Product.media are
@@ -6962,9 +7057,10 @@ export type ProductCard = {
 };
 
 /**
- * A product as listing surfaces show it: content from Catalog at request time, price,
- * availability, rating and media links as of the last listing indexing. The price is
- * informational: the cart prices the line again.
+ * A storefront product card referenced by a wishlist item.
+ *
+ * The Customers subgraph stores only the product ID and does not resolve
+ * ProductCard entities. Card data is provided by the Listing subgraph.
  */
 export type ProductCardMediaArgs = {
   after?: InputMaybe<Scalars['Cursor']['input']>;
@@ -7831,11 +7927,12 @@ export type ProductVariant = Node & {
   readonly availableForSale: Scalars['Boolean']['output'];
   /**
    * Price of one unit of the variant once the Buy X Get Y promotion gives it as the benefit, by
-   * StorefrontPromotion.key: zero for a free item, the catalog price less the percentage or the
-   * fixed amount otherwise. A unit gets one product discount: when a discount shown in the price
-   * comes first at checkout, the unit costs price. Compare with compareAtPrice or price for the
-   * struck-through price. Null when the variant is not a benefit of the promotion, the promotion is
-   * not a published Buy X Get Y one, or the variant has no price.
+   * StorefrontPromotion.key: always zero for a free gift, which checkout adds as a separate gift
+   * line; the catalog price less the percentage or the fixed amount otherwise. Such a unit gets one
+   * product discount: when a discount shown in the price comes first at checkout, the unit costs
+   * price. Compare with compareAtPrice or price for the struck-through price. Null when the variant
+   * is not a benefit of the promotion, the promotion is neither a published Buy X Get Y one nor a
+   * free gift out of categories in the BENEFIT role, or the variant has no price.
    */
   readonly benefitPrice?: Maybe<Money>;
   /**
@@ -8096,12 +8193,8 @@ export type Query = {
   /** Returns a published product variant by its globally unique Relay ID. */
   readonly productVariant?: Maybe<ProductVariant>;
   /**
-   * Returns published products from the GLOBAL listing scope.
-   *
-   * The result uses the locale, currency, market, channel, and publication rules
-   * from the active storefront context. Facets configured for SEARCH scope are
-   * exposed because this request has no category context. The default sort is
-   * NEWEST; MANUAL and RELEVANCE are not valid for this entry point.
+   * Products in a category, collection or vendor scope; without scope, all published store products.
+   * Search, sorting, filters and cursors follow the products connection of the scoped entity.
    */
   readonly products: ProductConnection;
   /** Returns a review visible in the current storefront context. */
@@ -8316,6 +8409,8 @@ export type QueryProductsArgs = {
   after?: InputMaybe<Scalars['Cursor']['input']>;
   filters?: InputMaybe<ReadonlyArray<ListingFilterInput>>;
   first?: InputMaybe<Scalars['Int']['input']>;
+  query?: InputMaybe<Scalars['String']['input']>;
+  scope?: InputMaybe<ListingScopeInput>;
   sort?: InputMaybe<ListingSort>;
 };
 

@@ -120,6 +120,8 @@ export namespace model {
   export type CartPromotionProgress = CartTypes.CartPromotionProgress;
   export type CartFreeShippingProgress = CartTypes.CartFreeShippingProgress;
   export type CartAppliedPromotion = CartTypes.CartAppliedPromotion;
+  export type CartLineGift = CartTypes.CartLineGift;
+  export type CartGift = CartTypes.CartGift;
   export type CartDiscountApplication = CartTypes.CartDiscountApplication;
   export type CartDiscountAllocation = CartTypes.CartDiscountAllocation;
   export type CheckoutLoyaltyRedemption = CartTypes.CheckoutLoyaltyRedemption;

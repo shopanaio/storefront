@@ -277,6 +277,11 @@ export type Checkout = Node & {
    */
   readonly freeShippingProgress?: Maybe<CheckoutFreeShippingProgress>;
   /**
+   * Gift state of every promotion that entitles a gift or has a gift decision of the buyer,
+   * including hidden promotions and promotions applied by a code.
+   */
+  readonly gifts: ReadonlyArray<CheckoutGift>;
+  /**
    * Whether the current buyer may fill in and place this checkout. False for a buyer who is not
    * signed in while the store requires an account; such a buyer signs in first.
    */
@@ -956,6 +961,52 @@ export type CheckoutFreeShippingSource =
   /** A free shipping benefit of the customer's loyalty tier. */
   | 'LOYALTY_TIER';
 
+/**
+ * Gift state of one promotion that entitles a gift or has a gift decision of the buyer. Hidden
+ * promotions and promotions applied by a code have one too.
+ */
+export type CheckoutGift = {
+  readonly __typename: 'CheckoutGift';
+  /** Gift units in the gift lines of the promotion. */
+  readonly createdQuantity: Scalars['Int']['output'];
+  /** Gift units the met requirement entitles. */
+  readonly entitledQuantity: Scalars['Int']['output'];
+  /** Gift lines of the promotion. */
+  readonly lines: ReadonlyArray<CheckoutLine>;
+  /** Buyer-facing view of the promotion; null once the discount is deleted. */
+  readonly promotion?: Maybe<StorefrontPromotion>;
+  /** ID of the promotion for checkoutGiftSelect; available even when promotion is null. */
+  readonly promotionId: Scalars['ID']['output'];
+  /** Null when every entitled gift unit is in the checkout. */
+  readonly shortage?: Maybe<CheckoutGiftShortageReason>;
+  /** Buyer-facing promotion headline. */
+  readonly title: Scalars['String']['output'];
+};
+
+/** Input data for choosing the gift of a promotion. */
+export type CheckoutGiftSelectInput = {
+  /** Identifier of the checkout on which the operation is performed. */
+  readonly checkoutId: Scalars['ID']['input'];
+  /** ID of the gift promotion, as CheckoutGift.promotionId gives it. */
+  readonly promotionId: Scalars['ID']['input'];
+  /** Variant chosen as the gift; null returns the automatic choice. */
+  readonly purchasableId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+/**
+ * Why a promotion created fewer gifts than it entitles. When several reasons apply, the first one in
+ * this order is reported.
+ */
+export type CheckoutGiftShortageReason =
+  /** The buyer chooses the gift: the promotion offers a category and no gift is chosen yet. */
+  | 'AWAITING_SELECTION'
+  /** The buyer removed the gift; choosing a gift with checkoutGiftSelect returns it. */
+  | 'DISMISSED'
+  /** The checkout has no room for another line. */
+  | 'LINE_LIMIT'
+  /** No gift is in stock. */
+  | 'OUT_OF_STOCK';
+
 export type CheckoutIssue = {
   readonly __typename: 'CheckoutIssue';
   readonly code: Scalars['String']['output'];
@@ -1005,6 +1056,12 @@ export type CheckoutLine = Node & {
    * discounts and promo codes alike.
    */
   readonly discountAllocations: ReadonlyArray<CheckoutDiscountAllocation>;
+  /**
+   * The promotion gift this line is; null for a purchased line. A gift line is free, has no
+   * children, and its quantity and item change only through its promotion: remove it to decline
+   * the gifts of the promotion, or choose another gift with checkoutGiftSelect.
+   */
+  readonly gift?: Maybe<CheckoutLineGift>;
   /** Global unique identifier for the checkout line. */
   readonly id: Scalars['ID']['output'];
   /** Image of the purchasable resolved by the Media subgraph. */
@@ -1064,6 +1121,13 @@ export type CheckoutLineCost = {
   readonly totalAmount: Money;
   /** The current price per unit before discounts are applied (may differ from compareAt price if on sale). */
   readonly unitPrice: Money;
+};
+
+/** Marks a checkout line as the gift of a promotion. */
+export type CheckoutLineGift = {
+  readonly __typename: 'CheckoutLineGift';
+  /** Buyer-facing view of the promotion; null once the discount is deleted. */
+  readonly promotion?: Maybe<StorefrontPromotion>;
 };
 
 /** Price adjustment configuration applied to a child line item. */
@@ -3524,6 +3588,8 @@ export type FacetValueKind = 'GROUP' | 'SOURCE';
  */
 export type Filter = {
   readonly __typename: 'Filter';
+  /** Handle корня для режима ROOT_CHILDREN; null у остальных фильтров. */
+  readonly categoryRootHandle?: Maybe<Scalars['String']['output']>;
   /**
    * The configured canonical facet represented by this filter.
    * Null only for category navigation.
@@ -3679,7 +3745,9 @@ export type ListingCategoryLevel =
    */
   | 'COMMON_ANCESTOR'
   /** Published leaf categories under the parent, each counted by its own products. */
-  | 'LEAVES';
+  | 'LEAVES'
+  /** Прямые дети всех опубликованных корней, отдельный Filter на каждый корень. */
+  | 'ROOT_CHILDREN';
 
 /** Options of the CATEGORY filter group. Ignored when CATEGORY is not in groups. */
 export type ListingCategoryOptions = {
@@ -3689,6 +3757,8 @@ export type ListingCategoryOptions = {
    * CHILDREN and COMMON_ANCESTOR, which return every child with matching products.
    */
   readonly limit?: InputMaybe<Scalars['Int']['input']>;
+  /** Явная исходная динамическая область только категорий; остальные фильтры connection сохраняются. */
+  readonly rules?: InputMaybe<ReadonlyArray<DynamicCollectionRuleInput>>;
 };
 
 export type ListingFilterGroup =
@@ -3741,7 +3811,9 @@ export type ListingFilterInput = {
    * not published to the storefront matches no product.
    *
    * With promotionRole the filter is a link from the promotion instead: products with a
-   * variant in that role, for promotions of any placement, the cart-only ones included.
+   * variant in that role, for promotions of any placement, the cart-only ones included. The
+   * BENEFIT role also holds the free gifts of a Buy X Get Y promotion out of categories when the
+   * promotion is hidden, by code or for some buyers: the buyer picks such a gift from this list.
    * Always applied: the PROMOTION facet does not need to be in the facet set of the scope.
    */
   readonly promotionId?: InputMaybe<Scalars['ID']['input']>;
@@ -3819,6 +3891,19 @@ export type ListingSaleFilter =
    * target of a storefront promotion, conditional ones included.
    */
   | 'ON_SALE';
+
+/** Exactly one category, collection or vendor; without scope, all store products. */
+export type ListingScopeInput = {
+  readonly category?: InputMaybe<ListingScopeReferenceInput>;
+  readonly collection?: InputMaybe<ListingScopeReferenceInput>;
+  readonly vendor?: InputMaybe<ListingScopeReferenceInput>;
+};
+
+/** Exactly one global id or handle of a Catalog entity. */
+export type ListingScopeReferenceInput = {
+  readonly handle?: InputMaybe<Scalars['String']['input']>;
+  readonly id?: InputMaybe<Scalars['ID']['input']>;
+};
 
 /**
  * Deterministic storefront product sorting.
@@ -4678,6 +4763,12 @@ export type Mutation = {
   readonly checkoutDeliveryRecipientsRemove: CheckoutMutationPayload;
   /** Updates recipients for delivery groups. */
   readonly checkoutDeliveryRecipientsUpdate: CheckoutMutationPayload;
+  /**
+   * Chooses the gift of a promotion and returns a declined gift. Without purchasableId the gift is
+   * chosen automatically again. Fails with CHECKOUT_GIFT_NOT_AVAILABLE when the purchasable cannot be
+   * the gift of the promotion or is out of stock; the checkout then stays unchanged.
+   */
+  readonly checkoutGiftSelect: CheckoutMutationPayload;
   /** Updates the language/locale of the checkout (affects localization and formatting). */
   readonly checkoutLanguageCodeUpdate: CheckoutMutationPayload;
   /** Adds an item to an existing checkout. */
@@ -4951,6 +5042,14 @@ export type MutationCheckoutDeliveryRecipientsRemoveArgs = {
  */
 export type MutationCheckoutDeliveryRecipientsUpdateArgs = {
   input: CheckoutDeliveryRecipientsUpdateInput;
+};
+
+/**
+ * Catalog storefront mutations are intentionally empty. Catalog authoring belongs
+ * to the Admin API; buyer-side mutations are owned by cart and checkout services.
+ */
+export type MutationCheckoutGiftSelectArgs = {
+  input: CheckoutGiftSelectInput;
 };
 
 /**
@@ -6799,7 +6898,6 @@ export type Product = Node & {
    */
   readonly frequentlyBoughtTogether: ProductRecommendationConnection;
   readonly handle: Scalars['String']['output'];
-  /** Globally unique Product ID. */
   readonly id: Scalars['ID']['output'];
   /**
    * Loyalty values ready for rendering on a product card or product page.
@@ -6922,9 +7020,10 @@ export type ProductVariantsArgs = {
 };
 
 /**
- * A product as listing surfaces show it: content from Catalog at request time, price,
- * availability, rating and media links as of the last listing indexing. The price is
- * informational: the cart prices the line again.
+ * A storefront product card referenced by a wishlist item.
+ *
+ * The Customers subgraph stores only the product ID and does not resolve
+ * ProductCard entities. Card data is provided by the Listing subgraph.
  */
 export type ProductCard = {
   readonly __typename: 'ProductCard';
@@ -6934,11 +7033,7 @@ export type ProductCard = {
   /** The first media of the product gallery. */
   readonly featuredMedia?: Maybe<Media>;
   readonly handle: Scalars['String']['output'];
-  /**
-   * Opaque id of the card: the product and, when the source fixed one, the variant.
-   * A card without a variant and a card of the same product with a variant are
-   * different records of the client cache.
-   */
+  /** Opaque ProductCard ID. */
   readonly id: Scalars['ID']['output'];
   /**
    * Media of the product gallery. Cursors of ProductCard.media and Product.media are
@@ -6962,9 +7057,10 @@ export type ProductCard = {
 };
 
 /**
- * A product as listing surfaces show it: content from Catalog at request time, price,
- * availability, rating and media links as of the last listing indexing. The price is
- * informational: the cart prices the line again.
+ * A storefront product card referenced by a wishlist item.
+ *
+ * The Customers subgraph stores only the product ID and does not resolve
+ * ProductCard entities. Card data is provided by the Listing subgraph.
  */
 export type ProductCardMediaArgs = {
   after?: InputMaybe<Scalars['Cursor']['input']>;
@@ -7831,11 +7927,12 @@ export type ProductVariant = Node & {
   readonly availableForSale: Scalars['Boolean']['output'];
   /**
    * Price of one unit of the variant once the Buy X Get Y promotion gives it as the benefit, by
-   * StorefrontPromotion.key: zero for a free item, the catalog price less the percentage or the
-   * fixed amount otherwise. A unit gets one product discount: when a discount shown in the price
-   * comes first at checkout, the unit costs price. Compare with compareAtPrice or price for the
-   * struck-through price. Null when the variant is not a benefit of the promotion, the promotion is
-   * not a published Buy X Get Y one, or the variant has no price.
+   * StorefrontPromotion.key: always zero for a free gift, which checkout adds as a separate gift
+   * line; the catalog price less the percentage or the fixed amount otherwise. Such a unit gets one
+   * product discount: when a discount shown in the price comes first at checkout, the unit costs
+   * price. Compare with compareAtPrice or price for the struck-through price. Null when the variant
+   * is not a benefit of the promotion, the promotion is neither a published Buy X Get Y one nor a
+   * free gift out of categories in the BENEFIT role, or the variant has no price.
    */
   readonly benefitPrice?: Maybe<Money>;
   /**
@@ -8096,12 +8193,8 @@ export type Query = {
   /** Returns a published product variant by its globally unique Relay ID. */
   readonly productVariant?: Maybe<ProductVariant>;
   /**
-   * Returns published products from the GLOBAL listing scope.
-   *
-   * The result uses the locale, currency, market, channel, and publication rules
-   * from the active storefront context. Facets configured for SEARCH scope are
-   * exposed because this request has no category context. The default sort is
-   * NEWEST; MANUAL and RELEVANCE are not valid for this entry point.
+   * Products in a category, collection or vendor scope; without scope, all published store products.
+   * Search, sorting, filters and cursors follow the products connection of the scoped entity.
    */
   readonly products: ProductConnection;
   /** Returns a review visible in the current storefront context. */
@@ -8316,6 +8409,8 @@ export type QueryProductsArgs = {
   after?: InputMaybe<Scalars['Cursor']['input']>;
   filters?: InputMaybe<ReadonlyArray<ListingFilterInput>>;
   first?: InputMaybe<Scalars['Int']['input']>;
+  query?: InputMaybe<Scalars['String']['input']>;
+  scope?: InputMaybe<ListingScopeInput>;
   sort?: InputMaybe<ListingSort>;
 };
 
@@ -10203,6 +10298,70 @@ export type SdkCartFragment_CartFragment = {
       } | null;
     } | null;
   }>;
+  readonly gifts: ReadonlyArray<{
+    readonly __typename: 'CheckoutGift';
+    readonly promotionId: string;
+    readonly title: string;
+    readonly entitledQuantity: number;
+    readonly createdQuantity: number;
+    readonly shortage?: CheckoutGiftShortageReason | null;
+    readonly promotion?: {
+      readonly __typename: 'StorefrontPromotion';
+      readonly key: string;
+      readonly kind: StorefrontPromotionKind;
+      readonly minimumQuantity?: number | null;
+      readonly appliesOnOneTimePurchase: boolean;
+      readonly appliesOnSubscription: boolean;
+      readonly startsAt: string;
+      readonly endsAt?: string | null;
+      readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+      readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+      readonly presentation: {
+        readonly __typename: 'StorefrontPromotionCopy';
+        readonly headline: string;
+        readonly badge: string;
+        readonly shortBadge?: string | null;
+        readonly accessibilityLabel: string;
+        readonly terms?: string | null;
+        readonly description?: {
+          readonly __typename: 'RichText';
+          readonly text: string;
+          readonly html: any;
+        } | null;
+      };
+      readonly value?: {
+        readonly __typename: 'StorefrontPromotionValue';
+        readonly type: StorefrontPromotionValueType;
+        readonly percentage?: any | null;
+        readonly buyQuantity?: number | null;
+        readonly getQuantity?: number | null;
+        readonly amount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly maximumDiscount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly maximumShippingPrice?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
+      readonly minimumSubtotal?: {
+        readonly __typename: 'Money';
+        readonly amount: any;
+        readonly currencyCode: CurrencyCode;
+      } | null;
+    } | null;
+    readonly lines: ReadonlyArray<{
+      readonly __typename: 'CheckoutLine';
+      readonly id: string;
+    }>;
+  }>;
   readonly lines: ReadonlyArray<{
     readonly __typename: 'CheckoutLine';
     readonly id: string;
@@ -10406,6 +10565,61 @@ export type SdkCartFragment_CartFragment = {
         readonly slug: string;
         readonly unique: boolean;
       } | null;
+      readonly gift?: {
+        readonly __typename: 'CheckoutLineGift';
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+      } | null;
     }>;
     readonly cost: {
       readonly __typename: 'CheckoutLineCost';
@@ -10588,6 +10802,61 @@ export type SdkCartFragment_CartFragment = {
       readonly id: string;
       readonly slug: string;
       readonly unique: boolean;
+    } | null;
+    readonly gift?: {
+      readonly __typename: 'CheckoutLineGift';
+      readonly promotion?: {
+        readonly __typename: 'StorefrontPromotion';
+        readonly key: string;
+        readonly kind: StorefrontPromotionKind;
+        readonly minimumQuantity?: number | null;
+        readonly appliesOnOneTimePurchase: boolean;
+        readonly appliesOnSubscription: boolean;
+        readonly startsAt: string;
+        readonly endsAt?: string | null;
+        readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+        readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+        readonly presentation: {
+          readonly __typename: 'StorefrontPromotionCopy';
+          readonly headline: string;
+          readonly badge: string;
+          readonly shortBadge?: string | null;
+          readonly accessibilityLabel: string;
+          readonly terms?: string | null;
+          readonly description?: {
+            readonly __typename: 'RichText';
+            readonly text: string;
+            readonly html: any;
+          } | null;
+        };
+        readonly value?: {
+          readonly __typename: 'StorefrontPromotionValue';
+          readonly type: StorefrontPromotionValueType;
+          readonly percentage?: any | null;
+          readonly buyQuantity?: number | null;
+          readonly getQuantity?: number | null;
+          readonly amount?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly maximumDiscount?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly maximumShippingPrice?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly minimumSubtotal?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
     } | null;
   }>;
 };
@@ -10782,6 +11051,61 @@ export type SdkCartLineFragment_FieldsFragment = {
     readonly id: string;
     readonly slug: string;
     readonly unique: boolean;
+  } | null;
+  readonly gift?: {
+    readonly __typename: 'CheckoutLineGift';
+    readonly promotion?: {
+      readonly __typename: 'StorefrontPromotion';
+      readonly key: string;
+      readonly kind: StorefrontPromotionKind;
+      readonly minimumQuantity?: number | null;
+      readonly appliesOnOneTimePurchase: boolean;
+      readonly appliesOnSubscription: boolean;
+      readonly startsAt: string;
+      readonly endsAt?: string | null;
+      readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+      readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+      readonly presentation: {
+        readonly __typename: 'StorefrontPromotionCopy';
+        readonly headline: string;
+        readonly badge: string;
+        readonly shortBadge?: string | null;
+        readonly accessibilityLabel: string;
+        readonly terms?: string | null;
+        readonly description?: {
+          readonly __typename: 'RichText';
+          readonly text: string;
+          readonly html: any;
+        } | null;
+      };
+      readonly value?: {
+        readonly __typename: 'StorefrontPromotionValue';
+        readonly type: StorefrontPromotionValueType;
+        readonly percentage?: any | null;
+        readonly buyQuantity?: number | null;
+        readonly getQuantity?: number | null;
+        readonly amount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly maximumDiscount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly maximumShippingPrice?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
+      readonly minimumSubtotal?: {
+        readonly __typename: 'Money';
+        readonly amount: any;
+        readonly currencyCode: CurrencyCode;
+      } | null;
+    } | null;
   } | null;
 };
 
@@ -10985,6 +11309,61 @@ export type SdkCartLineFragment_LineFragment = {
       readonly slug: string;
       readonly unique: boolean;
     } | null;
+    readonly gift?: {
+      readonly __typename: 'CheckoutLineGift';
+      readonly promotion?: {
+        readonly __typename: 'StorefrontPromotion';
+        readonly key: string;
+        readonly kind: StorefrontPromotionKind;
+        readonly minimumQuantity?: number | null;
+        readonly appliesOnOneTimePurchase: boolean;
+        readonly appliesOnSubscription: boolean;
+        readonly startsAt: string;
+        readonly endsAt?: string | null;
+        readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+        readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+        readonly presentation: {
+          readonly __typename: 'StorefrontPromotionCopy';
+          readonly headline: string;
+          readonly badge: string;
+          readonly shortBadge?: string | null;
+          readonly accessibilityLabel: string;
+          readonly terms?: string | null;
+          readonly description?: {
+            readonly __typename: 'RichText';
+            readonly text: string;
+            readonly html: any;
+          } | null;
+        };
+        readonly value?: {
+          readonly __typename: 'StorefrontPromotionValue';
+          readonly type: StorefrontPromotionValueType;
+          readonly percentage?: any | null;
+          readonly buyQuantity?: number | null;
+          readonly getQuantity?: number | null;
+          readonly amount?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly maximumDiscount?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly maximumShippingPrice?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly minimumSubtotal?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
+    } | null;
   }>;
   readonly cost: {
     readonly __typename: 'CheckoutLineCost';
@@ -11167,6 +11546,61 @@ export type SdkCartLineFragment_LineFragment = {
     readonly id: string;
     readonly slug: string;
     readonly unique: boolean;
+  } | null;
+  readonly gift?: {
+    readonly __typename: 'CheckoutLineGift';
+    readonly promotion?: {
+      readonly __typename: 'StorefrontPromotion';
+      readonly key: string;
+      readonly kind: StorefrontPromotionKind;
+      readonly minimumQuantity?: number | null;
+      readonly appliesOnOneTimePurchase: boolean;
+      readonly appliesOnSubscription: boolean;
+      readonly startsAt: string;
+      readonly endsAt?: string | null;
+      readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+      readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+      readonly presentation: {
+        readonly __typename: 'StorefrontPromotionCopy';
+        readonly headline: string;
+        readonly badge: string;
+        readonly shortBadge?: string | null;
+        readonly accessibilityLabel: string;
+        readonly terms?: string | null;
+        readonly description?: {
+          readonly __typename: 'RichText';
+          readonly text: string;
+          readonly html: any;
+        } | null;
+      };
+      readonly value?: {
+        readonly __typename: 'StorefrontPromotionValue';
+        readonly type: StorefrontPromotionValueType;
+        readonly percentage?: any | null;
+        readonly buyQuantity?: number | null;
+        readonly getQuantity?: number | null;
+        readonly amount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly maximumDiscount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly maximumShippingPrice?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
+      readonly minimumSubtotal?: {
+        readonly __typename: 'Money';
+        readonly amount: any;
+        readonly currencyCode: CurrencyCode;
+      } | null;
+    } | null;
   } | null;
 };
 
@@ -11653,6 +12087,70 @@ export type SdkAddPromoCodeMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -11856,6 +12354,61 @@ export type SdkAddPromoCodeMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -12041,6 +12594,61 @@ export type SdkAddPromoCodeMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -12537,6 +13145,70 @@ export type SdkAddToCartMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -12740,6 +13412,61 @@ export type SdkAddToCartMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -12925,6 +13652,61 @@ export type SdkAddToCartMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -13422,6 +14204,70 @@ export type SdkClaimCartMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -13625,6 +14471,61 @@ export type SdkClaimCartMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -13810,6 +14711,61 @@ export type SdkClaimCartMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -14306,6 +15262,70 @@ export type SdkClearCartMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -14509,6 +15529,61 @@ export type SdkClearCartMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -14694,6 +15769,61 @@ export type SdkClearCartMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -15190,6 +16320,70 @@ export type SdkCreateCartMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -15393,6 +16587,61 @@ export type SdkCreateCartMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -15578,6 +16827,61 @@ export type SdkCreateCartMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -16074,6 +17378,70 @@ export type SdkRemoveFromCartMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -16277,6 +17645,61 @@ export type SdkRemoveFromCartMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -16462,6 +17885,61 @@ export type SdkRemoveFromCartMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -16958,6 +18436,70 @@ export type SdkRemovePromoCodeMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -17161,6 +18703,61 @@ export type SdkRemovePromoCodeMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -17346,6 +18943,61 @@ export type SdkRemovePromoCodeMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -17842,6 +19494,70 @@ export type SdkReplaceCartItemMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -18045,6 +19761,61 @@ export type SdkReplaceCartItemMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -18231,9 +20002,1122 @@ export type SdkReplaceCartItemMutation = {
           readonly slug: string;
           readonly unique: boolean;
         } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+        } | null;
       }>;
     } | null;
     readonly errors: ReadonlyArray<{
+      readonly __typename: 'CheckoutUserError';
+      readonly code: string;
+      readonly field?: ReadonlyArray<string> | null;
+      readonly message: string;
+      readonly retryable: boolean;
+    }>;
+  };
+};
+
+export type SdkSelectCartGiftMutationVariables = Exact<{
+  input: CheckoutGiftSelectInput;
+}>;
+
+export type SdkSelectCartGiftMutation = {
+  readonly __typename: 'Mutation';
+  readonly checkoutGiftSelect: {
+    readonly __typename: 'CheckoutMutationPayload';
+    readonly checkout?: {
+      readonly __typename: 'Checkout';
+      readonly id: string;
+      readonly channelCode: string;
+      readonly localeCode: LocaleCode;
+      readonly currencyCode: CurrencyCode;
+      readonly resultRevision: string;
+      readonly valid: boolean;
+      readonly status: CheckoutLifecycleStatus;
+      readonly expiresAt: string;
+      readonly loyaltyRewardId?: string | null;
+      readonly createdAt: string;
+      readonly updatedAt: string;
+      readonly totalQuantity: number;
+      readonly guestCheckoutAllowed: boolean;
+      readonly customerNote?: string | null;
+      readonly loyaltyRedemption?: {
+        readonly __typename: 'CheckoutLoyaltyRedemption';
+        readonly quoteId: string;
+        readonly revision: string;
+        readonly accountId: string;
+        readonly programId: string;
+        readonly programCode: string;
+        readonly programVersion: number;
+        readonly source: LoyaltyRedemptionSource;
+        readonly requestedPoints?: number | null;
+        readonly points?: number | null;
+        readonly availablePoints?: number | null;
+        readonly expiresAt: string;
+        readonly requestedAmount?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+        readonly availableAmount: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        };
+        readonly discount: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        };
+        readonly payableAfterLoyalty: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        };
+      } | null;
+      readonly issues: ReadonlyArray<{
+        readonly __typename: 'CheckoutIssue';
+        readonly code: string;
+        readonly message: string;
+        readonly severity: CheckoutIssueSeverity;
+        readonly effect: CheckoutIssueEffect;
+        readonly field: ReadonlyArray<string>;
+        readonly lineId?: string | null;
+        readonly retryable: boolean;
+      }>;
+      readonly cost: {
+        readonly __typename: 'CheckoutCost';
+        readonly subtotalAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+        readonly totalDiscountAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+        readonly totalTaxAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+        readonly totalAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+        readonly totalShippingAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+        readonly merchandiseDiscountAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+        readonly loyaltyAmount: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        };
+      };
+      readonly promoCodes: ReadonlyArray<{
+        readonly __typename: 'CheckoutPromoCode';
+        readonly code: string;
+        readonly status: CheckoutPromoCodeStatus;
+        readonly reason?: string | null;
+        readonly message?: string | null;
+      }>;
+      readonly loyaltyEarning?: {
+        readonly __typename: 'CheckoutLoyaltyEarning';
+        readonly state: CheckoutLoyaltyEarningState;
+        readonly points: number;
+        readonly pointsValue?: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        } | null;
+        readonly amount?: {
+          readonly __typename: 'Money';
+          readonly currencyCode: CurrencyCode;
+          readonly amount: any;
+        } | null;
+        readonly presentation: {
+          readonly __typename: 'CheckoutLoyaltyEarningPresentation';
+          readonly description?: string | null;
+        };
+      } | null;
+      readonly notifications: ReadonlyArray<{
+        readonly __typename: 'CheckoutNotification';
+        readonly code: CheckoutNotificationCode;
+        readonly severity: NotificationSeverity;
+        readonly isDismissed: boolean;
+      }>;
+      readonly tags: ReadonlyArray<{
+        readonly __typename: 'CheckoutTag';
+        readonly id: string;
+        readonly slug: string;
+        readonly unique: boolean;
+      }>;
+      readonly promotionProgress: ReadonlyArray<{
+        readonly __typename: 'CheckoutPromotionProgress';
+        readonly status: CheckoutPromotionProgressStatus;
+        readonly qualifierLineIds: ReadonlyArray<string>;
+        readonly benefitLineIds: ReadonlyArray<string>;
+        readonly timesApplied: number;
+        readonly missingBenefitQuantity: number;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly benefitVariantCards?: ReadonlyArray<{
+            readonly __typename: 'ProductCard';
+            readonly id: string;
+            readonly productId: string;
+            readonly handle: string;
+            readonly title: string;
+            readonly availableForSale: boolean;
+            readonly vendor?: {
+              readonly __typename: 'Vendor';
+              readonly name: string;
+            } | null;
+            readonly variant: {
+              readonly __typename: 'ProductCardVariant';
+              readonly id: string;
+              readonly handle: string;
+              readonly title: string;
+              readonly availableForSale: boolean;
+              readonly cover?:
+                | { readonly __typename: 'ExternalVideo'; readonly id: string }
+                | {
+                    readonly __typename: 'MediaImage';
+                    readonly id: string;
+                    readonly image: {
+                      readonly __typename: 'Image';
+                      readonly url: any;
+                    };
+                  }
+                | { readonly __typename: 'Model3d'; readonly id: string }
+                | { readonly __typename: 'Video'; readonly id: string }
+                | null;
+              readonly price?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly compareAtPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            };
+          } | null> | null;
+          readonly benefitProductCards?: ReadonlyArray<{
+            readonly __typename: 'ProductCard';
+            readonly id: string;
+            readonly productId: string;
+            readonly handle: string;
+            readonly title: string;
+            readonly availableForSale: boolean;
+            readonly vendor?: {
+              readonly __typename: 'Vendor';
+              readonly name: string;
+            } | null;
+            readonly variant: {
+              readonly __typename: 'ProductCardVariant';
+              readonly id: string;
+              readonly handle: string;
+              readonly title: string;
+              readonly availableForSale: boolean;
+              readonly cover?:
+                | { readonly __typename: 'ExternalVideo'; readonly id: string }
+                | {
+                    readonly __typename: 'MediaImage';
+                    readonly id: string;
+                    readonly image: {
+                      readonly __typename: 'Image';
+                      readonly url: any;
+                    };
+                  }
+                | { readonly __typename: 'Model3d'; readonly id: string }
+                | { readonly __typename: 'Video'; readonly id: string }
+                | null;
+              readonly price?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly compareAtPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            };
+          } | null> | null;
+        } | null;
+        readonly requirement: {
+          readonly __typename: 'CheckoutPromotionRequirement';
+          readonly type: CheckoutPromotionRequirementType;
+          readonly requiredQuantity?: number | null;
+          readonly currentQuantity?: number | null;
+          readonly remainingQuantity?: number | null;
+          readonly ratio: any;
+          readonly required?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly current?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly remaining?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        };
+      }>;
+      readonly freeShippingProgress?: {
+        readonly __typename: 'CheckoutFreeShippingProgress';
+        readonly status: CheckoutFreeShippingProgressStatus;
+        readonly source?: CheckoutFreeShippingSource | null;
+        readonly title: string;
+        readonly appliesToSelectedDelivery?: boolean | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly requirement?: {
+          readonly __typename: 'CheckoutPromotionRequirement';
+          readonly type: CheckoutPromotionRequirementType;
+          readonly requiredQuantity?: number | null;
+          readonly currentQuantity?: number | null;
+          readonly remainingQuantity?: number | null;
+          readonly ratio: any;
+          readonly required?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly current?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly remaining?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly nextRequirement?: {
+          readonly __typename: 'CheckoutPromotionRequirement';
+          readonly type: CheckoutPromotionRequirementType;
+          readonly requiredQuantity?: number | null;
+          readonly currentQuantity?: number | null;
+          readonly remainingQuantity?: number | null;
+          readonly ratio: any;
+          readonly required?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly current?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly remaining?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly maximumShippingPrice?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
+      readonly appliedPromotions: ReadonlyArray<{
+        readonly __typename: 'CheckoutAppliedPromotion';
+        readonly title: string;
+        readonly discountClass: CheckoutDiscountClass;
+        readonly amount: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        };
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+      }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
+      readonly lines: ReadonlyArray<{
+        readonly __typename: 'CheckoutLine';
+        readonly id: string;
+        readonly title: string;
+        readonly sku?: string | null;
+        readonly quantity: number;
+        readonly purchasableId: string;
+        readonly componentItemId?: string | null;
+        readonly attributes: object;
+        readonly children: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+          readonly title: string;
+          readonly sku?: string | null;
+          readonly quantity: number;
+          readonly purchasableId: string;
+          readonly componentItemId?: string | null;
+          readonly attributes: object;
+          readonly cost: {
+            readonly __typename: 'CheckoutLineCost';
+            readonly unitPrice: {
+              readonly __typename: 'Money';
+              readonly currencyCode: CurrencyCode;
+              readonly amount: any;
+            };
+            readonly compareAtUnitPrice: {
+              readonly __typename: 'Money';
+              readonly currencyCode: CurrencyCode;
+              readonly amount: any;
+            };
+            readonly subtotalAmount: {
+              readonly __typename: 'Money';
+              readonly currencyCode: CurrencyCode;
+              readonly amount: any;
+            };
+            readonly discountAmount: {
+              readonly __typename: 'Money';
+              readonly currencyCode: CurrencyCode;
+              readonly amount: any;
+            };
+            readonly totalAmount: {
+              readonly __typename: 'Money';
+              readonly currencyCode: CurrencyCode;
+              readonly amount: any;
+            };
+          };
+          readonly discountAllocations: ReadonlyArray<{
+            readonly __typename: 'CheckoutDiscountAllocation';
+            readonly quantity?: number | null;
+            readonly freeQuantity: number;
+            readonly discountedAmount: {
+              readonly __typename: 'Money';
+              readonly currencyCode: CurrencyCode;
+              readonly amount: any;
+            };
+            readonly discountApplication: {
+              readonly __typename: 'CheckoutDiscountApplication';
+              readonly method: CheckoutDiscountMethod;
+              readonly discountClass: CheckoutDiscountClass;
+              readonly title: string;
+              readonly code?: string | null;
+              readonly promotion?: {
+                readonly __typename: 'StorefrontPromotion';
+                readonly key: string;
+                readonly kind: StorefrontPromotionKind;
+                readonly minimumQuantity?: number | null;
+                readonly appliesOnOneTimePurchase: boolean;
+                readonly appliesOnSubscription: boolean;
+                readonly startsAt: string;
+                readonly endsAt?: string | null;
+                readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+                readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+                readonly presentation: {
+                  readonly __typename: 'StorefrontPromotionCopy';
+                  readonly headline: string;
+                  readonly badge: string;
+                  readonly shortBadge?: string | null;
+                  readonly accessibilityLabel: string;
+                  readonly terms?: string | null;
+                  readonly description?: {
+                    readonly __typename: 'RichText';
+                    readonly text: string;
+                    readonly html: any;
+                  } | null;
+                };
+                readonly value?: {
+                  readonly __typename: 'StorefrontPromotionValue';
+                  readonly type: StorefrontPromotionValueType;
+                  readonly percentage?: any | null;
+                  readonly buyQuantity?: number | null;
+                  readonly getQuantity?: number | null;
+                  readonly amount?: {
+                    readonly __typename: 'Money';
+                    readonly amount: any;
+                    readonly currencyCode: CurrencyCode;
+                  } | null;
+                  readonly maximumDiscount?: {
+                    readonly __typename: 'Money';
+                    readonly amount: any;
+                    readonly currencyCode: CurrencyCode;
+                  } | null;
+                  readonly maximumShippingPrice?: {
+                    readonly __typename: 'Money';
+                    readonly amount: any;
+                    readonly currencyCode: CurrencyCode;
+                  } | null;
+                } | null;
+                readonly minimumSubtotal?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+            };
+          }>;
+          readonly purchasable: {
+            readonly __typename: 'ProductVariant';
+            readonly id: string;
+            readonly title: string;
+            readonly handle: string;
+            readonly currentlyNotInStock: boolean;
+            readonly quantityAvailable?: number | null;
+            readonly isAvailable: boolean;
+            readonly product: {
+              readonly __typename: 'Product';
+              readonly id: string;
+              readonly title: string;
+              readonly handle: string;
+              readonly vendor?: {
+                readonly __typename: 'Vendor';
+                readonly name: string;
+              } | null;
+            };
+            readonly cover?:
+              | { readonly __typename: 'ExternalVideo'; readonly id: string }
+              | {
+                  readonly __typename: 'MediaImage';
+                  readonly id: string;
+                  readonly image: {
+                    readonly __typename: 'Image';
+                    readonly url: any;
+                  };
+                }
+              | { readonly __typename: 'Model3d'; readonly id: string }
+              | { readonly __typename: 'Video'; readonly id: string }
+              | null;
+            readonly price?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly compareAtPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly inventoryItem?: {
+              readonly __typename: 'InventoryItem';
+              readonly inventoryPolicy: ProductVariantInventoryPolicy;
+            } | null;
+            readonly selectedOptions: ReadonlyArray<{
+              readonly __typename: 'SelectedOption';
+              readonly name: string;
+              readonly value: string;
+              readonly option: {
+                readonly __typename: 'ProductOption';
+                readonly id: string;
+                readonly handle: string;
+                readonly name: string;
+              };
+              readonly optionValue: {
+                readonly __typename: 'ProductOptionValue';
+                readonly id: string;
+                readonly handle: string;
+                readonly name: string;
+              };
+            }>;
+          };
+          readonly parent?: {
+            readonly __typename: 'CheckoutLine';
+            readonly id: string;
+          } | null;
+          readonly image?: {
+            readonly __typename: 'MediaImage';
+            readonly id: string;
+            readonly image: {
+              readonly __typename: 'Image';
+              readonly url: any;
+              readonly width?: number | null;
+              readonly height?: number | null;
+              readonly altText?: string | null;
+            };
+          } | null;
+          readonly purchase: {
+            readonly __typename: 'CheckoutLinePurchase';
+            readonly type: CheckoutLinePurchaseType;
+          };
+          readonly tag?: {
+            readonly __typename: 'CheckoutTag';
+            readonly id: string;
+            readonly slug: string;
+            readonly unique: boolean;
+          } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
+        }>;
+        readonly cost: {
+          readonly __typename: 'CheckoutLineCost';
+          readonly unitPrice: {
+            readonly __typename: 'Money';
+            readonly currencyCode: CurrencyCode;
+            readonly amount: any;
+          };
+          readonly compareAtUnitPrice: {
+            readonly __typename: 'Money';
+            readonly currencyCode: CurrencyCode;
+            readonly amount: any;
+          };
+          readonly subtotalAmount: {
+            readonly __typename: 'Money';
+            readonly currencyCode: CurrencyCode;
+            readonly amount: any;
+          };
+          readonly discountAmount: {
+            readonly __typename: 'Money';
+            readonly currencyCode: CurrencyCode;
+            readonly amount: any;
+          };
+          readonly totalAmount: {
+            readonly __typename: 'Money';
+            readonly currencyCode: CurrencyCode;
+            readonly amount: any;
+          };
+        };
+        readonly discountAllocations: ReadonlyArray<{
+          readonly __typename: 'CheckoutDiscountAllocation';
+          readonly quantity?: number | null;
+          readonly freeQuantity: number;
+          readonly discountedAmount: {
+            readonly __typename: 'Money';
+            readonly currencyCode: CurrencyCode;
+            readonly amount: any;
+          };
+          readonly discountApplication: {
+            readonly __typename: 'CheckoutDiscountApplication';
+            readonly method: CheckoutDiscountMethod;
+            readonly discountClass: CheckoutDiscountClass;
+            readonly title: string;
+            readonly code?: string | null;
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          };
+        }>;
+        readonly purchasable: {
+          readonly __typename: 'ProductVariant';
+          readonly id: string;
+          readonly title: string;
+          readonly handle: string;
+          readonly currentlyNotInStock: boolean;
+          readonly quantityAvailable?: number | null;
+          readonly isAvailable: boolean;
+          readonly product: {
+            readonly __typename: 'Product';
+            readonly id: string;
+            readonly title: string;
+            readonly handle: string;
+            readonly vendor?: {
+              readonly __typename: 'Vendor';
+              readonly name: string;
+            } | null;
+          };
+          readonly cover?:
+            | { readonly __typename: 'ExternalVideo'; readonly id: string }
+            | {
+                readonly __typename: 'MediaImage';
+                readonly id: string;
+                readonly image: {
+                  readonly __typename: 'Image';
+                  readonly url: any;
+                };
+              }
+            | { readonly __typename: 'Model3d'; readonly id: string }
+            | { readonly __typename: 'Video'; readonly id: string }
+            | null;
+          readonly price?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly compareAtPrice?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly inventoryItem?: {
+            readonly __typename: 'InventoryItem';
+            readonly inventoryPolicy: ProductVariantInventoryPolicy;
+          } | null;
+          readonly selectedOptions: ReadonlyArray<{
+            readonly __typename: 'SelectedOption';
+            readonly name: string;
+            readonly value: string;
+            readonly option: {
+              readonly __typename: 'ProductOption';
+              readonly id: string;
+              readonly handle: string;
+              readonly name: string;
+            };
+            readonly optionValue: {
+              readonly __typename: 'ProductOptionValue';
+              readonly id: string;
+              readonly handle: string;
+              readonly name: string;
+            };
+          }>;
+        };
+        readonly parent?: {
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        } | null;
+        readonly image?: {
+          readonly __typename: 'MediaImage';
+          readonly id: string;
+          readonly image: {
+            readonly __typename: 'Image';
+            readonly url: any;
+            readonly width?: number | null;
+            readonly height?: number | null;
+            readonly altText?: string | null;
+          };
+        } | null;
+        readonly purchase: {
+          readonly __typename: 'CheckoutLinePurchase';
+          readonly type: CheckoutLinePurchaseType;
+        };
+        readonly tag?: {
+          readonly __typename: 'CheckoutTag';
+          readonly id: string;
+          readonly slug: string;
+          readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+        } | null;
+      }>;
+    } | null;
+    readonly userErrors: ReadonlyArray<{
       readonly __typename: 'CheckoutUserError';
       readonly code: string;
       readonly field?: ReadonlyArray<string> | null;
@@ -18726,6 +21610,70 @@ export type SdkUpdateCartCurrencyCodeMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -18929,6 +21877,61 @@ export type SdkUpdateCartCurrencyCodeMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -19114,6 +22117,61 @@ export type SdkUpdateCartCurrencyCodeMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -19610,6 +22668,70 @@ export type SdkUpdateCartLanguageCodeMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -19813,6 +22935,61 @@ export type SdkUpdateCartLanguageCodeMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -19998,6 +23175,61 @@ export type SdkUpdateCartLanguageCodeMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -20494,6 +23726,70 @@ export type SdkUpdateCartLineQuantityMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -20697,6 +23993,61 @@ export type SdkUpdateCartLineQuantityMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -20882,6 +24233,61 @@ export type SdkUpdateCartLineQuantityMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -21377,6 +24783,70 @@ export type SdkLoadAccountCartQuery = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -21580,6 +25050,61 @@ export type SdkLoadAccountCartQuery = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -21765,6 +25290,61 @@ export type SdkLoadAccountCartQuery = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -22252,6 +25832,70 @@ export type SdkLoadCartQuery = {
         } | null;
       } | null;
     }>;
+    readonly gifts: ReadonlyArray<{
+      readonly __typename: 'CheckoutGift';
+      readonly promotionId: string;
+      readonly title: string;
+      readonly entitledQuantity: number;
+      readonly createdQuantity: number;
+      readonly shortage?: CheckoutGiftShortageReason | null;
+      readonly promotion?: {
+        readonly __typename: 'StorefrontPromotion';
+        readonly key: string;
+        readonly kind: StorefrontPromotionKind;
+        readonly minimumQuantity?: number | null;
+        readonly appliesOnOneTimePurchase: boolean;
+        readonly appliesOnSubscription: boolean;
+        readonly startsAt: string;
+        readonly endsAt?: string | null;
+        readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+        readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+        readonly presentation: {
+          readonly __typename: 'StorefrontPromotionCopy';
+          readonly headline: string;
+          readonly badge: string;
+          readonly shortBadge?: string | null;
+          readonly accessibilityLabel: string;
+          readonly terms?: string | null;
+          readonly description?: {
+            readonly __typename: 'RichText';
+            readonly text: string;
+            readonly html: any;
+          } | null;
+        };
+        readonly value?: {
+          readonly __typename: 'StorefrontPromotionValue';
+          readonly type: StorefrontPromotionValueType;
+          readonly percentage?: any | null;
+          readonly buyQuantity?: number | null;
+          readonly getQuantity?: number | null;
+          readonly amount?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly maximumDiscount?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+          readonly maximumShippingPrice?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly minimumSubtotal?: {
+          readonly __typename: 'Money';
+          readonly amount: any;
+          readonly currencyCode: CurrencyCode;
+        } | null;
+      } | null;
+      readonly lines: ReadonlyArray<{
+        readonly __typename: 'CheckoutLine';
+        readonly id: string;
+      }>;
+    }>;
     readonly lines: ReadonlyArray<{
       readonly __typename: 'CheckoutLine';
       readonly id: string;
@@ -22455,6 +26099,61 @@ export type SdkLoadCartQuery = {
           readonly slug: string;
           readonly unique: boolean;
         } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+        } | null;
       }>;
       readonly cost: {
         readonly __typename: 'CheckoutLineCost';
@@ -22640,6 +26339,61 @@ export type SdkLoadCartQuery = {
         readonly id: string;
         readonly slug: string;
         readonly unique: boolean;
+      } | null;
+      readonly gift?: {
+        readonly __typename: 'CheckoutLineGift';
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
       } | null;
     }>;
   } | null;
@@ -27090,6 +30844,70 @@ export type SdkLoyaltyRedemptionUpdateMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -27293,6 +31111,61 @@ export type SdkLoyaltyRedemptionUpdateMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -27478,6 +31351,61 @@ export type SdkLoyaltyRedemptionUpdateMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -27974,6 +31902,70 @@ export type SdkLoyaltyRedemptionRemoveMutation = {
           } | null;
         } | null;
       }>;
+      readonly gifts: ReadonlyArray<{
+        readonly __typename: 'CheckoutGift';
+        readonly promotionId: string;
+        readonly title: string;
+        readonly entitledQuantity: number;
+        readonly createdQuantity: number;
+        readonly shortage?: CheckoutGiftShortageReason | null;
+        readonly promotion?: {
+          readonly __typename: 'StorefrontPromotion';
+          readonly key: string;
+          readonly kind: StorefrontPromotionKind;
+          readonly minimumQuantity?: number | null;
+          readonly appliesOnOneTimePurchase: boolean;
+          readonly appliesOnSubscription: boolean;
+          readonly startsAt: string;
+          readonly endsAt?: string | null;
+          readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+          readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+          readonly presentation: {
+            readonly __typename: 'StorefrontPromotionCopy';
+            readonly headline: string;
+            readonly badge: string;
+            readonly shortBadge?: string | null;
+            readonly accessibilityLabel: string;
+            readonly terms?: string | null;
+            readonly description?: {
+              readonly __typename: 'RichText';
+              readonly text: string;
+              readonly html: any;
+            } | null;
+          };
+          readonly value?: {
+            readonly __typename: 'StorefrontPromotionValue';
+            readonly type: StorefrontPromotionValueType;
+            readonly percentage?: any | null;
+            readonly buyQuantity?: number | null;
+            readonly getQuantity?: number | null;
+            readonly amount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumDiscount?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+            readonly maximumShippingPrice?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
+          readonly minimumSubtotal?: {
+            readonly __typename: 'Money';
+            readonly amount: any;
+            readonly currencyCode: CurrencyCode;
+          } | null;
+        } | null;
+        readonly lines: ReadonlyArray<{
+          readonly __typename: 'CheckoutLine';
+          readonly id: string;
+        }>;
+      }>;
       readonly lines: ReadonlyArray<{
         readonly __typename: 'CheckoutLine';
         readonly id: string;
@@ -28177,6 +32169,61 @@ export type SdkLoyaltyRedemptionRemoveMutation = {
             readonly slug: string;
             readonly unique: boolean;
           } | null;
+          readonly gift?: {
+            readonly __typename: 'CheckoutLineGift';
+            readonly promotion?: {
+              readonly __typename: 'StorefrontPromotion';
+              readonly key: string;
+              readonly kind: StorefrontPromotionKind;
+              readonly minimumQuantity?: number | null;
+              readonly appliesOnOneTimePurchase: boolean;
+              readonly appliesOnSubscription: boolean;
+              readonly startsAt: string;
+              readonly endsAt?: string | null;
+              readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+              readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+              readonly presentation: {
+                readonly __typename: 'StorefrontPromotionCopy';
+                readonly headline: string;
+                readonly badge: string;
+                readonly shortBadge?: string | null;
+                readonly accessibilityLabel: string;
+                readonly terms?: string | null;
+                readonly description?: {
+                  readonly __typename: 'RichText';
+                  readonly text: string;
+                  readonly html: any;
+                } | null;
+              };
+              readonly value?: {
+                readonly __typename: 'StorefrontPromotionValue';
+                readonly type: StorefrontPromotionValueType;
+                readonly percentage?: any | null;
+                readonly buyQuantity?: number | null;
+                readonly getQuantity?: number | null;
+                readonly amount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumDiscount?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+                readonly maximumShippingPrice?: {
+                  readonly __typename: 'Money';
+                  readonly amount: any;
+                  readonly currencyCode: CurrencyCode;
+                } | null;
+              } | null;
+              readonly minimumSubtotal?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+          } | null;
         }>;
         readonly cost: {
           readonly __typename: 'CheckoutLineCost';
@@ -28362,6 +32409,61 @@ export type SdkLoyaltyRedemptionRemoveMutation = {
           readonly id: string;
           readonly slug: string;
           readonly unique: boolean;
+        } | null;
+        readonly gift?: {
+          readonly __typename: 'CheckoutLineGift';
+          readonly promotion?: {
+            readonly __typename: 'StorefrontPromotion';
+            readonly key: string;
+            readonly kind: StorefrontPromotionKind;
+            readonly minimumQuantity?: number | null;
+            readonly appliesOnOneTimePurchase: boolean;
+            readonly appliesOnSubscription: boolean;
+            readonly startsAt: string;
+            readonly endsAt?: string | null;
+            readonly placements: ReadonlyArray<StorefrontPromotionPlacement>;
+            readonly benefitScope?: StorefrontPromotionBenefitScope | null;
+            readonly presentation: {
+              readonly __typename: 'StorefrontPromotionCopy';
+              readonly headline: string;
+              readonly badge: string;
+              readonly shortBadge?: string | null;
+              readonly accessibilityLabel: string;
+              readonly terms?: string | null;
+              readonly description?: {
+                readonly __typename: 'RichText';
+                readonly text: string;
+                readonly html: any;
+              } | null;
+            };
+            readonly value?: {
+              readonly __typename: 'StorefrontPromotionValue';
+              readonly type: StorefrontPromotionValueType;
+              readonly percentage?: any | null;
+              readonly buyQuantity?: number | null;
+              readonly getQuantity?: number | null;
+              readonly amount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumDiscount?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+              readonly maximumShippingPrice?: {
+                readonly __typename: 'Money';
+                readonly amount: any;
+                readonly currencyCode: CurrencyCode;
+              } | null;
+            } | null;
+            readonly minimumSubtotal?: {
+              readonly __typename: 'Money';
+              readonly amount: any;
+              readonly currencyCode: CurrencyCode;
+            } | null;
+          } | null;
         } | null;
       }>;
     } | null;
@@ -30829,6 +34931,28 @@ export const SdkCartLineFragment_FieldsFragmentDoc = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -31593,6 +35717,28 @@ export const SdkCartLineFragment_LineFragmentDoc = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -32143,6 +36289,49 @@ export const SdkCartFragment_CartFragmentDoc = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -32868,6 +37057,28 @@ export const SdkCartFragment_CartFragmentDoc = {
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'slug' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'unique' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
               ],
             },
           },
@@ -36608,6 +40819,28 @@ export const SdkAddPromoCodeMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -37183,6 +41416,49 @@ export const SdkAddPromoCodeMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -38096,6 +42372,28 @@ export const SdkAddToCartMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -38671,6 +42969,49 @@ export const SdkAddToCartMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -39589,6 +43930,28 @@ export const SdkClaimCartMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -40164,6 +44527,49 @@ export const SdkClaimCartMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -41077,6 +45483,28 @@ export const SdkClearCartMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -41652,6 +46080,49 @@ export const SdkClearCartMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -42566,6 +47037,28 @@ export const SdkCreateCartMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -43141,6 +47634,49 @@ export const SdkCreateCartMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -44054,6 +48590,28 @@ export const SdkRemoveFromCartMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -44629,6 +49187,49 @@ export const SdkRemoveFromCartMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -45541,6 +50142,28 @@ export const SdkRemovePromoCodeMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -46116,6 +50739,49 @@ export const SdkRemovePromoCodeMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -47029,6 +51695,28 @@ export const SdkReplaceCartItemMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -47612,6 +52300,49 @@ export const SdkReplaceCartItemMutationDocument = {
           },
           {
             kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
             name: { kind: 'Name', value: 'lines' },
             selectionSet: {
               kind: 'SelectionSet',
@@ -47630,6 +52361,1558 @@ export const SdkReplaceCartItemMutationDocument = {
 } as unknown as DocumentNode<
   SdkReplaceCartItemMutation,
   SdkReplaceCartItemMutationVariables
+>;
+export const SdkSelectCartGiftMutationDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'mutation',
+      name: { kind: 'Name', value: 'SdkSelectCartGiftMutation' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: {
+            kind: 'Variable',
+            name: { kind: 'Name', value: 'input' },
+          },
+          type: {
+            kind: 'NonNullType',
+            type: {
+              kind: 'NamedType',
+              name: { kind: 'Name', value: 'CheckoutGiftSelectInput' },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'checkoutGiftSelect' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'input' },
+                value: {
+                  kind: 'Variable',
+                  name: { kind: 'Name', value: 'input' },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'checkout' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkCartFragment_cart' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'userErrors' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'code' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'field' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'message' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'retryable' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'StorefrontPromotion' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: 'key' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'presentation' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'headline' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'badge' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortBadge' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'description' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'text' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'html' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'accessibilityLabel' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'terms' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'value' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'type' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'percentage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'amount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'maximumDiscount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'maximumShippingPrice' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'buyQuantity' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'getQuantity' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'minimumSubtotal' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'amount' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'currencyCode' },
+                },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'minimumQuantity' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'appliesOnOneTimePurchase' },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'appliesOnSubscription' },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'startsAt' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'endsAt' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'placements' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'benefitScope' } },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkProductCard' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'ProductCard' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'productId' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'handle' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'vendor' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'availableForSale' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'variant' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'handle' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  alias: { kind: 'Name', value: 'cover' },
+                  name: { kind: 'Name', value: 'featuredMedia' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      {
+                        kind: 'InlineFragment',
+                        typeCondition: {
+                          kind: 'NamedType',
+                          name: { kind: 'Name', value: 'MediaImage' },
+                        },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'image' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'url' },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'price' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'compareAtPrice' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'availableForSale' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkPromotionBenefitItems' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'StorefrontPromotion' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'benefitVariantCards' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'FragmentSpread',
+                  name: { kind: 'Name', value: 'SdkProductCard' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'benefitProductCards' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'FragmentSpread',
+                  name: { kind: 'Name', value: 'SdkProductCard' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkCartPromotionRequirement' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'CheckoutPromotionRequirement' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: 'type' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'required' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'amount' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'currencyCode' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'current' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'amount' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'currencyCode' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'remaining' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'amount' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'currencyCode' },
+                },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'requiredQuantity' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'currentQuantity' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'remainingQuantity' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'ratio' } },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkCartLineFragment_fields' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'CheckoutLine' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: '__typename' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'sku' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'quantity' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'cost' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'unitPrice' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'compareAtUnitPrice' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'subtotalAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'discountAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'totalAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'discountAllocations' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'discountedAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'quantity' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'freeQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'discountApplication' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'method' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'discountClass' },
+                      },
+                      { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'code' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'promotion' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'FragmentSpread',
+                              name: {
+                                kind: 'Name',
+                                value: 'SdkStorefrontPromotion',
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'purchasableId' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'purchasable' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'InlineFragment',
+                  typeCondition: {
+                    kind: 'NamedType',
+                    name: { kind: 'Name', value: 'ProductVariant' },
+                  },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'handle' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'product' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'id' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'title' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'handle' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'vendor' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'name' },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        alias: { kind: 'Name', value: 'cover' },
+                        name: { kind: 'Name', value: 'featuredMedia' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'id' },
+                            },
+                            {
+                              kind: 'InlineFragment',
+                              typeCondition: {
+                                kind: 'NamedType',
+                                name: { kind: 'Name', value: 'MediaImage' },
+                              },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'image' },
+                                    selectionSet: {
+                                      kind: 'SelectionSet',
+                                      selections: [
+                                        {
+                                          kind: 'Field',
+                                          name: { kind: 'Name', value: 'url' },
+                                        },
+                                      ],
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'price' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'amount' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'currencyCode' },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'compareAtPrice' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'amount' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'currencyCode' },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        alias: { kind: 'Name', value: 'isAvailable' },
+                        name: { kind: 'Name', value: 'availableForSale' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currentlyNotInStock' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'quantityAvailable' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'inventoryItem' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'inventoryPolicy' },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'selectedOptions' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'name' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'value' },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'option' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'id' },
+                                  },
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'handle' },
+                                  },
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'name' },
+                                  },
+                                ],
+                              },
+                            },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'optionValue' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'id' },
+                                  },
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'handle' },
+                                  },
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'name' },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'componentItemId' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'parent' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'image' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'image' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'height' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'altText' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'purchase' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'type' } },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'attributes' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'tag' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'slug' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'unique' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkCartLineFragment_line' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'CheckoutLine' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'FragmentSpread',
+            name: { kind: 'Name', value: 'SdkCartLineFragment_fields' },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'children' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'FragmentSpread',
+                  name: { kind: 'Name', value: 'SdkCartLineFragment_fields' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'SdkCartFragment_cart' },
+      typeCondition: {
+        kind: 'NamedType',
+        name: { kind: 'Name', value: 'Checkout' },
+      },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: '__typename' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'channelCode' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'localeCode' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'currencyCode' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'resultRevision' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'valid' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'loyaltyRewardId' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'loyaltyRedemption' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'quoteId' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'revision' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'accountId' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'programId' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'programCode' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'programVersion' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'source' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'requestedPoints' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'requestedAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'points' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'availablePoints' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'availableAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'discount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'payableAfterLoyalty' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'expiresAt' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'issues' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'code' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'message' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'severity' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'effect' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'field' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'lineId' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'retryable' } },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'createdAt' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'updatedAt' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'totalQuantity' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'cost' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'subtotalAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'totalDiscountAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'totalTaxAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'totalAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'totalShippingAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'merchandiseDiscountAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'loyaltyAmount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'guestCheckoutAllowed' },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'promoCodes' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'code' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'reason' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'message' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'loyaltyEarning' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'state' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'points' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'pointsValue' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'amount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'presentation' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'description' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          { kind: 'Field', name: { kind: 'Name', value: 'customerNote' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'notifications' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'code' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'severity' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'isDismissed' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'tags' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'slug' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'unique' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'promotionProgress' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                      {
+                        kind: 'FragmentSpread',
+                        name: {
+                          kind: 'Name',
+                          value: 'SdkPromotionBenefitItems',
+                        },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'requirement' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: {
+                          kind: 'Name',
+                          value: 'SdkCartPromotionRequirement',
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'qualifierLineIds' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'benefitLineIds' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'timesApplied' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'missingBenefitQuantity' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'freeShippingProgress' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'status' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'source' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'requirement' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: {
+                          kind: 'Name',
+                          value: 'SdkCartPromotionRequirement',
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'nextRequirement' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: {
+                          kind: 'Name',
+                          value: 'SdkCartPromotionRequirement',
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'maximumShippingPrice' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'appliesToSelectedDelivery' },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'appliedPromotions' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'discountClass' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'amount' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'amount' },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'currencyCode' },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'lines' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'FragmentSpread',
+                  name: { kind: 'Name', value: 'SdkCartLineFragment_line' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  SdkSelectCartGiftMutation,
+  SdkSelectCartGiftMutationVariables
 >;
 export const SdkUpdateCartCurrencyCodeMutationDocument = {
   kind: 'Document',
@@ -48517,6 +54800,28 @@ export const SdkUpdateCartCurrencyCodeMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -49092,6 +55397,49 @@ export const SdkUpdateCartCurrencyCodeMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -50005,6 +56353,28 @@ export const SdkUpdateCartLanguageCodeMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -50580,6 +56950,49 @@ export const SdkUpdateCartLanguageCodeMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -51493,6 +57906,28 @@ export const SdkUpdateCartLineQuantityMutationDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -52068,6 +58503,49 @@ export const SdkUpdateCartLineQuantityMutationDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -52937,6 +59415,28 @@ export const SdkLoadAccountCartQueryDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -53512,6 +60012,49 @@ export const SdkLoadAccountCartQueryDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -54393,6 +60936,28 @@ export const SdkLoadCartQueryDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -54968,6 +61533,49 @@ export const SdkLoadCartQueryDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -62473,6 +69081,28 @@ export const SdkLoyaltyRedemptionUpdateDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -63048,6 +69678,49 @@ export const SdkLoyaltyRedemptionUpdateDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },
@@ -63963,6 +70636,28 @@ export const SdkLoyaltyRedemptionRemoveDocument = {
               ],
             },
           },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gift' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
         ],
       },
     },
@@ -64538,6 +71233,49 @@ export const SdkLoyaltyRedemptionRemoveDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
                       },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'gifts' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'promotionId' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'promotion' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'SdkStorefrontPromotion' },
+                      },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'title' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'entitledQuantity' },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'createdQuantity' },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'shortage' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'lines' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                     ],
                   },
                 },

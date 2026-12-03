@@ -177,6 +177,19 @@ fragment SdkCartFragment_cart on Checkout {
       ...SdkStorefrontPromotion
     }
   }
+  gifts {
+    promotionId
+    promotion {
+      ...SdkStorefrontPromotion
+    }
+    title
+    entitledQuantity
+    createdQuantity
+    shortage
+    lines {
+      id
+    }
+  }
   lines {
     ...SdkCartLineFragment_line
   }

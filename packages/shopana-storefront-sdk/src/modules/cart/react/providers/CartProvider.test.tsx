@@ -81,6 +81,7 @@ function checkout(quantity: number): SdkCartFragment_CartFragment {
     promotionProgress: [],
     freeShippingProgress: null,
     appliedPromotions: [],
+    gifts: [],
     cost: {
       __typename: 'CheckoutCost',
       subtotalAmount: money(quantity * 10),

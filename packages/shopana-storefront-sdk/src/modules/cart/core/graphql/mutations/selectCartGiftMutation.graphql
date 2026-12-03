@@ -1,0 +1,13 @@
+mutation SdkSelectCartGiftMutation($input: CheckoutGiftSelectInput!) {
+  checkoutGiftSelect(input: $input) {
+    checkout {
+      ...SdkCartFragment_cart
+    }
+    userErrors {
+      code
+      field
+      message
+      retryable
+    }
+  }
+}

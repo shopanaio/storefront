@@ -44,6 +44,7 @@ const checkout = {
   promotionProgress: [],
   freeShippingProgress: null,
   appliedPromotions: [],
+  gifts: [],
   cost: {
     subtotalAmount: money,
     totalAmount: money,

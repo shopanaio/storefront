@@ -117,6 +117,11 @@ fragment SdkCartLineFragment_fields on CheckoutLine {
     slug
     unique
   }
+  gift {
+    promotion {
+      ...SdkStorefrontPromotion
+    }
+  }
 }
 
 fragment SdkCartLineFragment_line on CheckoutLine {
