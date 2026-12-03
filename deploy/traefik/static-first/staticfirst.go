@@ -139,7 +139,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Shopana-Static", "hit")
 	w.Header().Set("X-Shopana-Static-Server", "traefik")
-	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate, no-transform")
 	w.WriteHeader(response.StatusCode)
 	if r.Method != http.MethodHead {
 		io.Copy(w, response.Body)

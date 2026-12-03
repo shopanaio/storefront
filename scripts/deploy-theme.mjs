@@ -68,6 +68,7 @@ export function parseEnv(source) {
     'STATIC_REGION',
     'STATIC_COORDINATOR_URL',
     'THEME_REPLICAS',
+    'THEME_INGRESS',
     // Pages the coordinator renders at once on its node.
     'STATIC_RENDER_CONCURRENCY',
     // Step B: the zone whose CDN tags the coordinator purges.
@@ -101,6 +102,9 @@ export function parseEnv(source) {
     );
   // Set either way: `docker stack deploy` must not take them from the operator's shell.
   for (const key of optional) values[key] ??= '';
+  values.THEME_INGRESS ||= 'direct';
+  if (!['direct', 'traefik'].includes(values.THEME_INGRESS))
+    fail('THEME_INGRESS must be direct or traefik.');
   values.THEME_REPLICAS ||= '2';
   if (!/^[12]$/.test(values.THEME_REPLICAS))
     fail('THEME_REPLICAS must be 1 or 2.');
@@ -193,7 +197,11 @@ export async function requestFullBuild(
   return (await response.json()).requestId;
 }
 
-export function validateRuntime(values, outputs, { cdn = false } = {}) {
+export function validateRuntime(
+  values,
+  outputs,
+  { cdn = false, ingress = 'direct' } = {}
+) {
   if (!values || Array.isArray(values) || typeof values !== 'object')
     fail('Runtime settings must be an object.');
   for (const [key, value] of Object.entries(values)) {
@@ -227,10 +235,13 @@ export function validateRuntime(values, outputs, { cdn = false } = {}) {
   // Behind the CDN worker (step B) a request may reach the node through one hop more.
   if (
     values.STOREFRONT_TRUSTED_PROXY_HOPS !== '1' &&
-    !(cdn && values.STOREFRONT_TRUSTED_PROXY_HOPS === '2')
+    !(
+      (cdn || ingress === 'traefik') &&
+      values.STOREFRONT_TRUSTED_PROXY_HOPS === '2'
+    )
   )
     fail(
-      cdn
+      cdn || ingress === 'traefik'
         ? 'Behind the CDN worker the theme trusts one or two proxy hops (measured on stage).'
         : 'The theme requires one trusted proxy hop for its direct Tunnel ingress.'
     );
@@ -433,7 +444,10 @@ async function main() {
       terraform('output', '-raw', name).trim(),
     ])
   );
-  validateRuntime(values, outputs, { cdn: settings.STATIC_CDN === 'on' });
+  validateRuntime(values, outputs, {
+    cdn: settings.STATIC_CDN === 'on',
+    ingress: settings.THEME_INGRESS,
+  });
   if (
     settings.STATIC_STORE &&
     !(
@@ -695,7 +709,7 @@ async function main() {
         )
       );
       if (
-        tasks.length === 5 &&
+        tasks.length === Number(settings.THEME_REPLICAS) + 3 &&
         tasks.every(
           (task) =>
             task.Status.State === 'running' &&
@@ -766,8 +780,19 @@ export async function smoke(values, fetcher = fetch, { cdn = false } = {}) {
   )
     fail('The server GraphQL address leaked into the home page.');
   if (hit) {
+    const directives = (page.headers.get('cache-control') ?? '')
+      .split(',')
+      .map((value) => value.trim());
     if (
-      page.headers.get('cache-control') !== 'public, max-age=0, must-revalidate'
+      !['public', 'max-age=0', 'must-revalidate'].every((value) =>
+        directives.includes(value)
+      ) ||
+      directives.some(
+        (value) =>
+          !['public', 'max-age=0', 'must-revalidate', 'no-transform'].includes(
+            value
+          )
+      )
     )
       fail('A static page must be revalidated on every load.');
     const etag = page.headers.get('etag');

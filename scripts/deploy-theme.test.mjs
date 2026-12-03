@@ -512,4 +512,5 @@ test('behind the CDN worker the theme may trust two hops', () => {
     /one trusted proxy hop/
   );
   validateRuntime(twoHops, outputs, { cdn: true });
+  validateRuntime(twoHops, outputs, { ingress: 'traefik' });
 });

@@ -413,7 +413,11 @@ http:
 успешного ответа 200: новые страницы и удалённые опубликованные объекты ставятся в очередь.
 Изначальная полная генерация по `static.config.ts` и генерация по промахам независимы.
 Маршрут Tunnel для сайта ведёт на существующий Traefik; `/__builder/*` — на координатор.
-Для цепочки Tunnel → Traefik → Node у темы `STOREFRONT_TRUSTED_PROXY_HOPS=2`.
+Ответы статики используют `Cache-Control: public, max-age=0, must-revalidate, no-transform`: Cloudflare сохраняет HTML и ETag без Email Obfuscation.
+
+Для цепочки Tunnel → Traefik → Node у темы `STOREFRONT_TRUSTED_PROXY_HOPS=2`,
+а в `deploy.env` задаётся `THEME_INGRESS=traefik`. Прямой Tunnel → Node использует
+`THEME_INGRESS=direct` и один hop; параметр не зависит от включения CDN Worker.
 
 ### Координатор `theme-static`
 
