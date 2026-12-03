@@ -412,6 +412,7 @@ async function main() {
   const settings = parseEnv(readFileSync(envPath, 'utf8'));
   settings.LAUNCHER_CONFIG = `${stack}-launcher-${hash(launcher).slice(0, 12)}`;
   settings.STATIC_LAUNCHER_CONFIG = `${stack}-static-launcher-${hash(staticLauncher).slice(0, 12)}`;
+  settings.R2_FETCH_CONFIG = `${stack}-r2-fetch-${hash(readFileSync(resolve(root, 'deploy/runtime/r2-fetch.cjs'))).slice(0, 12)}`;
   const values = readJson(runtimePath);
   const staticValues = readJson(staticPath);
   validateStaticEnv(staticValues, values);

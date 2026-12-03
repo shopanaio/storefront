@@ -372,7 +372,10 @@ Runtime URL должны совпадать с Terraform outputs. Отключа
 Бакетами stage владеет `internal/deploy/terraform/environments/stage-r2`;
 профиль `terraform/zone` не должен создавать их повторно.
 
-Node и coordinator используют S3 API R2 с регионом `auto`. Префикс `STATIC_STORE`
+Node и coordinator используют S3 API R2 с регионом `auto`. Deployment монтирует `deploy/runtime/r2-fetch.cjs`
+через `NODE_OPTIONS`: запросы к R2 используют `Accept-Encoding: identity`, чтобы ETag объекта
+оставался пригоден для условной записи манифеста. Для статического HTML сохраняется
+`Cache-Control: public, max-age=0, must-revalidate, no-transform`; приватные ответы не меняются. Префикс `STATIC_STORE`
 одинаков у Worker, Node и coordinator и сохраняется между сборками: очистка retired assets
 работает внутри этого префикса. Обновление кода само по себе не переключает живое окружение.
 

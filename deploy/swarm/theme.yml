@@ -5,6 +5,7 @@ services:
     image: ${THEME_IMAGE:?Set THEME_IMAGE to a release tag or digest}
     command: ['node', '/run/configs/start.cjs']
     environment:
+      NODE_OPTIONS: '--require=/run/configs/r2-fetch.cjs'
       # The static site (step A of plans/static-site-generation.ru.md): its R2 bucket over the
       # S3 API, read with the key of the server env secret, every page checked again after the
       # TTL (seconds). Empty: the static site of the image (build/static), when it has one.
@@ -18,6 +19,8 @@ services:
     # backend: server GraphQL requests reach the gateway directly (STOREFRONT_SERVER_GRAPHQL_URL).
     networks: [frontend, backend]
     configs:
+      - source: r2_fetch
+        target: /run/configs/r2-fetch.cjs
       - source: server_launcher
         target: /run/configs/start.cjs
     secrets:
@@ -70,6 +73,7 @@ services:
     image: ${THEME_IMAGE:?Set THEME_IMAGE to a release tag or digest}
     command: ['node', '/run/configs/start-static.cjs']
     environment:
+      NODE_OPTIONS: '--require=/run/configs/r2-fetch.cjs'
       THEME_IMAGE: ${THEME_IMAGE}
       STATIC_DATA_DIR: /data
       # The pages and the snapshots of the index (under __builder/) go to the bucket of the site.
@@ -85,6 +89,8 @@ services:
     volumes:
       - theme-static-data:/data
     configs:
+      - source: r2_fetch
+        target: /run/configs/r2-fetch.cjs
       - source: static_launcher
         target: /run/configs/start-static.cjs
     secrets:
@@ -182,6 +188,9 @@ volumes:
   theme-static-data:
 
 configs:
+  r2_fetch:
+    file: ../runtime/r2-fetch.cjs
+    name: ${R2_FETCH_CONFIG:?Set R2_FETCH_CONFIG}
   server_launcher:
     file: ../runtime/start.cjs
     name: ${LAUNCHER_CONFIG:?Set LAUNCHER_CONFIG}
