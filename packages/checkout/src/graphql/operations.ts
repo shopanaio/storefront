@@ -6494,15 +6494,16 @@ export type PetAvatar = {
 };
 
 /**
- * Direct upload to the App storage: send a `multipart/form-data` POST to `url` with every field of
- * `fields` in order and then the image as the `file` field. The storage accepts only the requested
- * content type and at most 5 MB.
+ * Прямая загрузка в хранилище приложения: отправьте исходные байты изображения методом `method`
+ * по `url` с заголовками `headers`. Подпись фиксирует заявленный размер и Content-Type;
+ * Content-Length браузер выставляет сам. Максимальный размер — 5 МБ.
  */
 export type PetAvatarUpload = {
   readonly __typename: 'PetAvatarUpload';
   readonly expiresAt: Scalars['DateTime']['output'];
-  readonly fields: ReadonlyArray<PetUploadField>;
   readonly fileId: Scalars['ID']['output'];
+  readonly headers: ReadonlyArray<PetUploadHeader>;
+  readonly method: Scalars['String']['output'];
   readonly url: Scalars['URL']['output'];
 };
 
@@ -6611,8 +6612,8 @@ export type PetHealthConditionInput = {
 export type PetMutation = {
   readonly __typename: 'PetMutation';
   /**
-   * Starts an avatar upload. The client sends the image with a `multipart/form-data` `POST` to
-   * `upload.url` with the returned fields, then passes `upload.fileId` as `avatarFileId`. An
+   * Starts an avatar upload. The client sends the raw image with a `PUT` to
+   * `upload.url` with the returned headers, then passes `upload.fileId` as `avatarFileId`. An
    * unattached upload expires after 24 hours.
    */
   readonly avatarUploadCreate: PetAvatarUploadPayload;
@@ -6714,8 +6715,8 @@ export type PetUpdateInput = {
   readonly weightGrams?: InputMaybe<Scalars['Int']['input']>;
 };
 
-export type PetUploadField = {
-  readonly __typename: 'PetUploadField';
+export type PetUploadHeader = {
+  readonly __typename: 'PetUploadHeader';
   readonly name: Scalars['String']['output'];
   readonly value: Scalars['String']['output'];
 };

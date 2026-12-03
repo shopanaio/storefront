@@ -66,6 +66,7 @@ export const PAGE_CACHE_CONTROL =
 
 /** Files of `public/` (`/favicon.ico`): two hours at the edge, as the zone's rule had it. */
 export const PUBLIC_CACHE_CONTROL = 'public, max-age=3600, s-maxage=7200';
+export const ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 /** Where the files of the theme's `public/` are in the bucket. */
 const PUBLIC_PREFIX = 'public/';
@@ -206,11 +207,28 @@ export async function handleRequest(
       : PAGE_CACHE_CONTROL;
   const page = key !== null;
   if (!key) {
+    // Ассеты читаются через ту же закрытую R2-привязку и кеш, что и HTML.
+    const asset =
+      pathname.startsWith('/assets/') &&
+      !/%(?:2f|5c)/i.test(pathname) &&
+      !pathname.includes('\\') &&
+      pathname
+        .split('/')
+        .slice(1)
+        .every(
+          (segment) =>
+            segment &&
+            segment !== '.' &&
+            segment !== '..' &&
+            !segment.startsWith('__')
+        );
     // A file of `public/` (`/favicon.ico`), else the node (old assets, React Router data).
-    key = /^\/[^/]+\.[a-z0-9]+$/i.test(pathname)
-      ? `${PUBLIC_PREFIX}${pathname.slice(1)}`
-      : null;
-    cacheControl = PUBLIC_CACHE_CONTROL;
+    key = asset
+      ? pathname.slice(1)
+      : /^\/[^/]+\.[a-z0-9]+$/i.test(pathname)
+        ? `${PUBLIC_PREFIX}${pathname.slice(1)}`
+        : null;
+    cacheControl = asset ? ASSET_CACHE_CONTROL : PUBLIC_CACHE_CONTROL;
     if (!key) return toNode(request, env, fetcher);
   } else if (!isStaticQuery(url.searchParams)) {
     return toNode(request, env, fetcher);

@@ -146,6 +146,31 @@ describe('the CDN worker', () => {
     expect(await icon.text()).toBe('icon');
   });
 
+  it('кеширует ассеты текущего R2-префикса без HTTP origin', async () => {
+    const { SITE, reads } = bucket({
+      'site/current/assets/app-123.js': {
+        body: 'export const ok = true;',
+        type: 'application/javascript',
+      },
+    });
+    const cache = edgeCache();
+    const { ctx, pending } = context();
+    const request = new Request('https://shop.test/assets/app-123.js');
+    const env = { SITE, SITE_PREFIX: 'site/current' };
+    const first = await handleRequest(request, env, ctx, {
+      cache,
+      fetch: async () => {
+        throw new Error('must not fetch origin');
+      },
+    });
+    expect(await first.text()).toBe('export const ok = true;');
+    expect(first.headers.get('Cache-Control')).toContain('immutable');
+    await Promise.all(pending);
+    const second = await handleRequest(request, env, ctx, { cache });
+    expect(await second.text()).toBe('export const ok = true;');
+    expect(reads).toEqual(['site/current/assets/app-123.js']);
+  });
+
   it('sends the node what has no file, a changing query, auth and other methods', async () => {
     const { SITE } = bucket(site);
     const seen: Array<{ url: string; cookie: string | null; method: string }> =

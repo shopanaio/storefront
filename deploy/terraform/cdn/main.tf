@@ -2,7 +2,14 @@
 variable "account_id" { type = string }
 variable "zone_id" { type = string }
 variable "hostname" { type = string }
-variable "site_origin" { type = string }
+variable "site_bucket" {
+  type    = string
+  default = "theme-static"
+}
+variable "site_prefix" {
+  type    = string
+  default = "site/vultr-c08a56ea0d48"
+}
 variable "worker_name" { type = string }
 variable "noindex" {
   type    = bool
@@ -47,7 +54,7 @@ locals {
   bundle     = "${path.module}/.state/worker.js"
   api_bundle = "${path.module}/.state/api-worker.js"
   host       = "http.host eq ${jsonencode(var.hostname)}"
-  bypass     = toset(["/assets/*", "/auth/*", "/__builder/*", "/apps/*", "/.well-known/*", "/cdn-cgi/*"])
+  bypass     = toset(["/auth/*", "/__builder/*", "/apps/*", "/.well-known/*", "/cdn-cgi/*"])
 }
 
 resource "cloudflare_workers_script" "static" {
@@ -58,8 +65,8 @@ resource "cloudflare_workers_script" "static" {
   content_sha256     = filesha256(local.bundle)
   compatibility_date = "2026-10-01"
   bindings = [
-    { name = "SITE_ORIGIN", type = "plain_text", text = var.site_origin },
-    { name = "SITE_PREFIX", type = "plain_text", text = "site" },
+    { name = "SITE", type = "r2_bucket", bucket_name = var.site_bucket },
+    { name = "SITE_PREFIX", type = "plain_text", text = var.site_prefix },
     { name = "PAGE_TTL", type = "plain_text", text = "600" },
     { name = "NOINDEX", type = "plain_text", text = tostring(var.noindex) },
     { name = "COORDINATOR_URL", type = "plain_text", text = "https://${var.hostname}" },

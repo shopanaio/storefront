@@ -5,6 +5,7 @@ worker_name = "storefront-static-stage"
 api_worker_name = "storefront-api-stage"
 # off при первой выкладке, затем on.
 cdn_mode = "off"
-site_origin = "https://NEON_ENDPOINT/theme-static"
+site_bucket = "theme-static"
+site_prefix = "site/vultr-c08a56ea0d48"
 noindex     = true
 # coordinator_token передаётся через TF_VAR_coordinator_token, не хранится в этом файле.

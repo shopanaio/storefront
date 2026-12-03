@@ -8,8 +8,8 @@ workers_dev = false
 
 [env.stage]
 name = "storefront-static-stage"
-vars = { SITE_PREFIX = "site", COORDINATOR_URL = "https://pet.shopana.dev" }
-r2_buckets = [{ binding = "SITE", bucket_name = "shopana-storefront-static-stage" }]
+vars = { SITE_PREFIX = "site/vultr-c08a56ea0d48", COORDINATOR_URL = "https://pet.shopana.dev" }
+r2_buckets = [{ binding = "SITE", bucket_name = "theme-static" }]
 # wrangler secret put COORDINATOR_TOKEN --env stage  (STOREFRONT_STATIC_COORDINATOR_TOKEN)
 
 [env.production]
