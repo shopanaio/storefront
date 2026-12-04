@@ -33,7 +33,7 @@ const CLIENT_FILES_QUERY = /\?client-files(=with-dynamic-imports)?$/;
 const CLIENT_FILES_ID = '\0shopana-client-files:';
 
 /**
- * `import files from './App?client-files'`: the addresses of the files the browser fetches to
+ * The `./App?client-files` import lists the addresses of the files the browser fetches to
  * run a module, its chunk and the chunks that one imports, for the server to name in the
  * document (`RuntimeAppDefinition.hydrationFiles`). With `=with-dynamic-imports`, also those of
  * the modules it imports dynamically itself (a page definition and its template).
