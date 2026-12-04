@@ -18,7 +18,7 @@ import {
   type ServerRequestScope,
 } from '@shopana/storefront-sdk/server/requestScope';
 import { apolloStateScript } from './apollo-ssr-state';
-import { documentShellPreparers } from './app';
+import { documentHydrationFiles, documentShellPreparers } from './app';
 import { hydratedPageOf, hydratedPageScript } from './hydration';
 import { ServerRequestScopeProvider } from '@shopana/storefront-sdk/core/ServerRequestScope';
 import { isNotFoundSignal } from './not-found-response';
@@ -48,15 +48,24 @@ const BODY_END = Buffer.from('</body>');
 /** Where the head ends: HTML the render asks for with the shell goes in before it. */
 const HEAD_END = Buffer.from('</head>');
 
+/**
+ * `modulepreload` links for `files`, less those `head` has already: the code hydration waits
+ * for (the app's `hydrationFiles`) loads with the document's own modules.
+ */
+function hydrationPreloads(head: string, files: readonly string[]): string {
+  return Array.from(new Set(files))
+    .filter((file) => !head.includes(`href="${file}"`))
+    .map((file) => `<link rel="modulepreload" href="${file}"/>`)
+    .join('');
+}
+
 /** Prioritize CSS and media, and let module scripts discover dependencies on narrow screens. */
-function documentHead(data: Buffer): Buffer {
+function documentHead(head: string): Buffer {
   return Buffer.from(
-    data
-      .toString()
-      .replaceAll(
-        '<link rel="modulepreload"',
-        '<link rel="modulepreload" fetchpriority="low" media="(min-width: 768px)"'
-      )
+    head.replaceAll(
+      '<link rel="modulepreload"',
+      '<link rel="modulepreload" fetchpriority="low" media="(min-width: 768px)"'
+    )
   );
 }
 
@@ -97,6 +106,7 @@ export default function handleRequest(
   // The request's scope, kept for the end of the stream: its Apollo cache goes to the browser.
   const scope = getServerRequestScope();
   const prepareShell = scope && documentShellPreparers.get(scope);
+  const hydrationFiles = scope && documentHydrationFiles.get(scope);
   const { loaderData, errors } = routerContext.staticHandlerContext;
   const hydratedPage = hydratedPageOf(loaderData, errors);
 
@@ -202,14 +212,21 @@ export default function handleRequest(
               const headEnd = data.indexOf(HEAD_END);
               if (headEnd !== -1) {
                 headSent = true;
+                const head = data.subarray(0, headEnd).toString();
+                const preloads =
+                  hydrationFiles && hydratedPage
+                    ? hydrationPreloads(head, hydrationFiles(hydratedPage))
+                    : '';
                 data = Buffer.concat([
-                  documentHead(data.subarray(0, headEnd)),
+                  documentHead(head + preloads),
                   Buffer.from(headHTML),
                   data.subarray(headEnd),
                 ]);
                 headHTML = '';
                 if (prepareShell && hydratedPage && status === 200) {
-                  data = Buffer.from(prepareShell(data.toString(), hydratedPage));
+                  data = Buffer.from(
+                    prepareShell(data.toString(), hydratedPage)
+                  );
                 }
               }
             }

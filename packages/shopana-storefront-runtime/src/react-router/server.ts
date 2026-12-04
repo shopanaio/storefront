@@ -43,7 +43,11 @@ import { publicOrigin } from '../core/public-origin';
 import { createSiteContext } from '../core/site';
 import type { SDKRequestContext } from '../core/request-context';
 import { resolveRuntimeRoute } from '../core/route';
-import { documentShellPreparers, type RuntimeAppDefinition } from './app';
+import {
+  documentHydrationFiles,
+  documentShellPreparers,
+  type RuntimeAppDefinition,
+} from './app';
 import { getRequestContext } from './headers';
 import { isNotFoundSignal } from './not-found-response';
 import { isLocalizedPath, localePrefixRedirect } from './locale-routing';
@@ -130,6 +134,12 @@ export function createRuntimeMiddleware(
     const scope = createServerRequestScope(url, headers);
     if (app.prepareDocumentShell) {
       documentShellPreparers.set(scope, app.prepareDocumentShell);
+    }
+    const { hydrationFiles } = app;
+    if (hydrationFiles) {
+      documentHydrationFiles.set(scope, (page) =>
+        hydrationFiles(page, { locale: locale.tag })
+      );
     }
     const timings = new Map([['locales', localesDuration]]);
     requestTimings.set(scope, timings);

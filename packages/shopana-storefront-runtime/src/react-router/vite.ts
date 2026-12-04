@@ -7,6 +7,7 @@ import {
   loadEnv,
   type Alias,
   type AliasOptions,
+  type Plugin,
   type UserConfig,
   type UserConfigFnObject,
 } from 'vite';
@@ -25,6 +26,105 @@ export interface CreateRuntimeViteConfigOptions {
    * added to the runtime's, other options override them.
    */
   config?: UserConfig;
+}
+
+/** `./App?client-files`, or `?client-files=with-dynamic-imports`. */
+const CLIENT_FILES_QUERY = /\?client-files(=with-dynamic-imports)?$/;
+const CLIENT_FILES_ID = '\0shopana-client-files:';
+
+/**
+ * `import files from './App?client-files'`: the addresses of the files the browser fetches to
+ * run a module, its chunk and the chunks that one imports, for the server to name in the
+ * document (`RuntimeAppDefinition.hydrationFiles`). With `=with-dynamic-imports`, also those of
+ * the modules it imports dynamically itself (a page definition and its template).
+ *
+ * Known in the server's build only, from the browser's build before it; empty in the browser's
+ * own bundle and in the dev server, which has no chunks.
+ */
+function clientFiles(): Plugin {
+  let isBuild = false;
+  let base = '/';
+  /** Of the browser's build: the chunk of each module, and the chunks each chunk imports. */
+  const chunkOfModule = new Map<string, string>();
+  const importsOfChunk = new Map<string, readonly string[]>();
+  const dynamicImportsOfModule = new Map<string, readonly string[]>();
+
+  return {
+    name: 'shopana-client-files',
+    // Ahead of Vite's own resolution, which would take the query for the module's.
+    enforce: 'pre',
+    // One instance for the browser's build and the server's, which reads what the first kept.
+    sharedDuringBuild: true,
+    configResolved(config) {
+      isBuild = config.command === 'build';
+      base = config.base;
+    },
+    async resolveId(source, importer) {
+      const query = CLIENT_FILES_QUERY.exec(source);
+      if (!query) return undefined;
+      const resolved = await this.resolve(
+        source.slice(0, query.index),
+        importer,
+        { skipSelf: true }
+      );
+      if (!resolved) {
+        this.error(`Cannot resolve "${source}" from "${importer}"`);
+      }
+      // `.js` at the end: the id of a JSON module must not read as JSON to Vite.
+      return `${CLIENT_FILES_ID}${query[1] ? 'deep' : 'own'}:${resolved.id}.js`;
+    },
+    load(id) {
+      if (!id.startsWith(CLIENT_FILES_ID)) return undefined;
+      if (!isBuild || this.environment.name === 'client') {
+        return 'export default [];';
+      }
+      if (chunkOfModule.size === 0) {
+        this.warn(
+          'No browser build before this one: "?client-files" imports are empty'
+        );
+        return 'export default [];';
+      }
+      const [scope, moduleId] = id
+        .slice(CLIENT_FILES_ID.length, -'.js'.length)
+        .split(/:(.*)/s);
+      const files = new Set<string>();
+      const add = (file: string) => {
+        if (files.has(file)) return;
+        files.add(file);
+        importsOfChunk.get(file)?.forEach(add);
+      };
+      const own = chunkOfModule.get(moduleId);
+      if (!own) {
+        this.error(
+          `"${moduleId}" is not in the browser's build: "?client-files" is for a module the browser loads`
+        );
+      }
+      add(own);
+      if (scope === 'deep') {
+        for (const imported of dynamicImportsOfModule.get(moduleId) ?? []) {
+          const file = chunkOfModule.get(imported);
+          if (file) add(file);
+        }
+      }
+      return `export default ${JSON.stringify(
+        Array.from(files, (file) => `${base}${file}`)
+      )};`;
+    },
+    generateBundle(_options, bundle) {
+      if (this.environment.name !== 'client') return;
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        importsOfChunk.set(chunk.fileName, chunk.imports);
+        for (const moduleId of Object.keys(chunk.modules)) {
+          chunkOfModule.set(moduleId, chunk.fileName);
+          dynamicImportsOfModule.set(
+            moduleId,
+            this.getModuleInfo(moduleId)?.dynamicallyImportedIds ?? []
+          );
+        }
+      }
+    },
+  };
 }
 
 /** Vite aliases in their list form; the object form is a list of prefixes. */
@@ -95,6 +195,7 @@ export function createRuntimeViteConfig({
               } satisfies import('vite').Plugin,
             ]
           : []),
+        clientFiles(),
         ...plugins,
       ],
       resolve: {
