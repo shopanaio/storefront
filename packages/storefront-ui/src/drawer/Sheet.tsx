@@ -351,6 +351,30 @@ export const Sheet = ({
     );
   }, [expanded, contentNode]);
 
+  // Opening, the slide waits for the sheet's first frame on screen: its CSS animation (vaul's)
+  // starts as it mounts, and a heavy first frame (its content, the page's layout under the
+  // held body) would eat its start, so it shows up at once. Paused at its first keyframe (off
+  // the screen) until two frames have been drawn, it then plays whole.
+  useLayoutEffect(() => {
+    if (!open || !contentNode) return;
+    const overlay = contentNode.parentElement?.querySelector<HTMLElement>(
+      ':scope > [data-vaul-overlay]'
+    );
+    const parts = [contentNode, overlay].filter(
+      (part): part is HTMLElement => part != null
+    );
+    for (const part of parts) part.style.animationPlayState = 'paused';
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        for (const part of parts) part.style.removeProperty('animation-play-state');
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const part of parts) part.style.removeProperty('animation-play-state');
+    };
+  }, [open, contentNode]);
+
   const handleTeardown = useCallback(() => {
     if (open) return;
     releaseBody.current?.();

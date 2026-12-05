@@ -19,6 +19,11 @@ const DRAWER_OFFSET_X = 16;
 const SHEET_RADIUS = 28;
 /** A bottom sheet's top corners on iOS, as its own sheets, px. */
 const SHEET_RADIUS_IOS = 38;
+
+/** A vertical sheet cut to its rounded top corners (--sheet-radius), square at the bottom. */
+const SHEET_CLIP =
+  'inset(0 round var(--sheet-radius) var(--sheet-radius) 0 0)';
+
 /**
  * How far the keyboard (and the browser's bars over it) covers a box as tall as the screen
  * at its largest, from its bottom.
@@ -106,6 +111,9 @@ export const useStyles = createStyles(
       --sheet-radius: ${SHEET_RADIUS}px;
       border-top-left-radius: var(--sheet-radius);
       border-top-right-radius: var(--sheet-radius);
+      /* WebKit leaves a composited layer inside (a scrolling body) out of the rounded
+         overflow's clip: its square corners show past the radius. A clip path cuts them. */
+      clip-path: ${SHEET_CLIP};
       padding-top: var(--sheet-padding-top);
       bottom: 0;
       left: 0;
@@ -137,6 +145,7 @@ export const useStyles = createStyles(
         border-radius: 0;
         background-color: transparent;
         overflow: visible;
+        clip-path: none;
       }
 
       /* None on iOS over the keyboard, kept on Android (VISUAL_VIEWPORT_SAFE_BOTTOM): the
@@ -172,6 +181,9 @@ export const useStyles = createStyles(
       border-top-right-radius: var(--sheet-radius);
       background-color: ${token.colorBgElevated};
       overflow: hidden;
+      /* As the sheet's own (contentVertical): WebKit's rounded overflow misses composited
+         layers inside. */
+      clip-path: ${SHEET_CLIP};
     `,
     /*
      * The panel stood up: as tall as its box but the room at its top, from CSS alone, over the
