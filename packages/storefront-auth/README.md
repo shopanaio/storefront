@@ -206,6 +206,8 @@ except for handlers that do the same with the payload. The action is dropped aft
 on another page, and when the buyer closes `AuthDialog`; a sign-in of its own calls
 `discardPendingAuthAction()`. The payload should carry the wanted state (`wishlisted: true`)
 rather than a toggle, so that running it after the sign-in keeps what the account already has.
+`intro` names a step of the host before the sign-in (`wishlist`): `requestSignIn` gets it and
+the host shows it as `screens.intro` (below).
 
 ## Local development
 
@@ -272,6 +274,10 @@ replaces any of them with a component of the same props (`AuthFlowScreenProps`):
 ```tsx
 <AuthDialog open={open} onClose={close} screens={{ signUp: BrandSignUp }} />
 ```
+
+`screens.intro` adds a step of the host before the sign-in, which says why it is asked for: the
+flow opens on it, its `onContinue(screen?)` goes on to the sign-in (on `initialScreen`, or on
+`screen`), and "Back" from the sign-in returns to it. The intro has no default component.
 
 The navigation is exported for hosts and tests: `flowReducer`, `initialFlow`, `reactToStep`,
 `screenOf`, `canGoBack`, `currentScreen` and the `FlowScreen` types. The screens

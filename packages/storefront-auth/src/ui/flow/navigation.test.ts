@@ -163,4 +163,26 @@ describe('flowReducer', () => {
       'forgot',
     ]);
   });
+
+  it('opens on the intro, leads on to the sign-in and back to it', () => {
+    let state = initialFlow('signUp', true);
+    expect(currentScreen(state)).toEqual({ name: 'intro' });
+    expect(canGoBack(state)).toBe(false);
+    state = flowReducer(state, { type: 'start', screen: 'signUp' });
+    expect(state.stack.map((screen) => screen.name)).toEqual([
+      'intro',
+      'identify',
+      'signUp',
+    ]);
+    state = flowReducer(state, { type: 'back' });
+    state = flowReducer(state, { type: 'back' });
+    expect(currentScreen(state)).toEqual({ name: 'intro' });
+  });
+
+  it('starts over on the first screen over the intro', () => {
+    let state = initialFlow('identify', true);
+    state = flowReducer(state, { type: 'start', screen: 'password' });
+    state = flowReducer(state, { type: 'restart' });
+    expect(state.stack).toEqual([{ name: 'intro' }, identify]);
+  });
 });

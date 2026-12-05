@@ -4,8 +4,12 @@ import type { OtpPurpose, PasswordNotice } from '../screens/types';
 /** Digits of a one-time code when the configuration does not say. */
 export const DEFAULT_CODE_LENGTH = 6;
 
-/** A screen of the flow and what it shows; `name` picks its component. */
+/**
+ * A screen of the flow and what it shows; `name` picks its component. `intro` is the host's
+ * step before the sign-in (why it is asked for), shown only when the host gives one.
+ */
 export type FlowScreen =
+  | { name: 'intro' }
   | { name: 'identify' }
   | { name: 'password'; notice: PasswordNotice | null }
   | { name: 'signUp' }
@@ -24,6 +28,8 @@ export interface FlowState {
 
 export type FlowAction =
   | { type: 'open'; screen: FlowScreen }
+  /** From the intro to the sign-in, on `screen` with the first screen under it. */
+  | { type: 'start'; screen: SignInScreen }
   | { type: 'update'; screen: FlowScreen }
   | { type: 'back' }
   | { type: 'restart' };
@@ -39,13 +45,21 @@ export function screenOf(name: SignInScreen): FlowScreen {
   }
 }
 
-export function initialFlow(name: SignInScreen = 'identify'): FlowState {
-  return {
-    stack:
-      name === 'identify'
-        ? [screenOf(name)]
-        : [screenOf('identify'), screenOf(name)],
-  };
+/** The sign-in opened on `name`, with the first screen under it. */
+const signInStack = (name: SignInScreen): FlowScreen[] =>
+  name === 'identify'
+    ? [screenOf(name)]
+    : [screenOf('identify'), screenOf(name)];
+
+/**
+ * The flow as it opens: on the sign-in screen `name` (the first one by default), or on the
+ * host's intro when `intro`, which then leads to `name` (`start`).
+ */
+export function initialFlow(
+  name: SignInScreen = 'identify',
+  intro = false
+): FlowState {
+  return { stack: intro ? [{ name: 'intro' }] : signInStack(name) };
 }
 
 export const currentScreen = (state: FlowState): FlowScreen =>
@@ -71,14 +85,27 @@ export function flowReducer(state: FlowState, action: FlowAction): FlowState {
       const base = index === -1 ? state.stack : state.stack.slice(0, index);
       return { stack: [...base, action.screen] };
     }
+    case 'start': {
+      // "Back" from the sign-in returns to the intro.
+      const intro = state.stack.filter((screen) => screen.name === 'intro');
+      return { stack: [...intro, ...signInStack(action.screen)] };
+    }
     case 'update':
       return { stack: [...state.stack.slice(0, -1), action.screen] };
     case 'back':
       return state.stack.length > 1
         ? { stack: state.stack.slice(0, -1) }
         : state;
-    case 'restart':
-      return { stack: [state.stack[0] ?? screenOf('identify')] };
+    case 'restart': {
+      // The first sign-in screen, over the intro when there is one.
+      const [first] = state.stack;
+      return {
+        stack:
+          first?.name === 'intro'
+            ? [first, screenOf('identify')]
+            : [first ?? screenOf('identify')],
+      };
+    }
   }
 }
 

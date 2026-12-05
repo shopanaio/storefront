@@ -15,10 +15,13 @@ import {
   type AuthFlowOptions,
 } from './useAuthFlow';
 
-export interface AuthFlowProps extends AuthFlowOptions {
+export interface AuthFlowProps extends Omit<AuthFlowOptions, 'intro'> {
   /** Header of the container (back, close, logo), given the navigation of the flow. */
   renderHeader?: (navigation: AuthFlowNavigation) => ReactNode;
-  /** Components of its own for some screens; they get the same props as the default ones. */
+  /**
+   * Components of its own for some screens; they get the same props as the default ones.
+   * `intro` adds the host's step before the sign-in: the flow opens on it.
+   */
   screens?: Partial<AuthFlowScreens>;
   /** Called with the screen the flow shows, on the first and on every change. */
   onScreenChange?: (name: FlowScreenName) => void;
@@ -42,7 +45,10 @@ function AuthFlowScreens({
   onScreenChange,
   ...options
 }: AuthFlowProps) {
-  const { view, navigation } = useAuthFlow(options);
+  const { view, navigation } = useAuthFlow({
+    ...options,
+    intro: Boolean(screens?.intro),
+  });
   useEffect(() => {
     onScreenChange?.(view.name);
   }, [view.name, onScreenChange]);
@@ -66,8 +72,9 @@ function FlowView({
   view: AuthFlowView;
   screens: Partial<AuthFlowScreens> | undefined;
 }) {
-  const Screen = (screens?.[view.name] ??
-    DEFAULT_SCREENS[view.name]) as ComponentType<
+  // The intro is shown only when the host gave it (`intro` of `useAuthFlow`).
+  const defaults: Partial<AuthFlowScreens> = DEFAULT_SCREENS;
+  const Screen = (screens?.[view.name] ?? defaults[view.name]) as ComponentType<
     AuthFlowScreenProps[FlowScreenName]
   >;
   return <Screen {...view.props} />;

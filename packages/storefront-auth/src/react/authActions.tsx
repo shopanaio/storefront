@@ -114,6 +114,11 @@ export function discardPendingAuthAction(): void {
 export interface AuthSignInRequest {
   /** Screen it opens on; the first one when not given. */
   screen?: SignInScreen;
+  /**
+   * The host's name of the step before the sign-in that says why it is asked for (`wishlist`):
+   * the host shows it as `screens.intro` of `AuthFlow`. None when not given.
+   */
+  intro?: string;
 }
 
 interface AuthActionContextValue {
@@ -157,6 +162,8 @@ export interface AuthActionOptions {
   guest?: boolean;
   /** Screen the sign-in opens on, e.g. `signUp` for "Create an account". */
   screen?: SignInScreen;
+  /** The host's step before the sign-in (`AuthSignInRequest.intro`). */
+  intro?: string;
 }
 
 /**
@@ -173,7 +180,7 @@ export interface AuthActionOptions {
 export function useAuthAction<Payload extends AuthActionPayload = undefined>(
   key: string,
   handler: (payload: Payload) => void | Promise<void>,
-  { guest = false, screen }: AuthActionOptions = {}
+  { guest = false, screen, intro }: AuthActionOptions = {}
 ): (payload: Payload) => void {
   const status = useSessionStatus();
   const context = useContext(AuthActionContext);
@@ -202,8 +209,8 @@ export function useAuthAction<Payload extends AuthActionPayload = undefined>(
           `useAuthAction("${key}"): no AuthActionProvider opens the sign-in.`
         );
       }
-      context?.requestSignIn({ screen });
+      context?.requestSignIn({ screen, intro });
     },
-    [status, guest, key, screen, context]
+    [status, guest, key, screen, intro, context]
   );
 }

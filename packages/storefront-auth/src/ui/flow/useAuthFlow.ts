@@ -45,6 +45,11 @@ export interface AuthFlowOptions {
   /** Email or phone the buyer already gave (the checkout contact); fills the first screen. */
   defaultIdentifier?: { email?: string | null; phone?: string | null };
   initialScreen?: SignInScreen;
+  /**
+   * Opens on the host's intro (the `intro` view), which leads on to `initialScreen`; "Back"
+   * from the sign-in returns to it. `AuthFlow` sets it when given `screens.intro`.
+   */
+  intro?: boolean;
   /** Signed in: the session hooks already see the buyer. */
   onCompleted?: () => void;
   /**
@@ -96,6 +101,7 @@ export function useAuthFlow({
   context = 'store',
   defaultIdentifier,
   initialScreen = 'identify',
+  intro = false,
   onCompleted,
   beforeSocial,
   verifyPath: verifyPathOption,
@@ -112,7 +118,9 @@ export function useAuthFlow({
   const login = useLoginIdentifier();
   const sessionExpired = useSessionExpired();
   const { result, clear: clearResult } = useAuthResult();
-  const [flow, dispatch] = useReducer(flowReducer, initialScreen, initialFlow);
+  const [flow, dispatch] = useReducer(flowReducer, null, () =>
+    initialFlow(initialScreen, intro)
+  );
   const screen = currentScreen(flow);
   const [draft, setDraft] = useState(() => draftOf(defaultIdentifier));
   const [socialFailed, setSocialFailed] = useState(false);
@@ -214,6 +222,12 @@ export function useAuthFlow({
   const common = { context, pending: auth.isPending, error: auth.error };
 
   const builders: PropsBuilders = {
+    intro: () => ({
+      onContinue: (name = initialScreen) => {
+        auth.reset();
+        dispatch({ type: 'start', screen: name });
+      },
+    }),
     identify: () => ({
       ...common,
       status: auth.status,

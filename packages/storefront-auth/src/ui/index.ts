@@ -17,6 +17,7 @@ export {
   DEFAULT_SCREENS,
   type AuthFlowScreenProps,
   type AuthFlowScreens,
+  type AuthIntroScreenProps,
   type AuthFlowView,
 } from './flow/screens';
 export {
