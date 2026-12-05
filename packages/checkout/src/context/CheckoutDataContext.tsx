@@ -115,3 +115,8 @@ export function useCheckoutData(): CheckoutDataContextValue {
   }
   return context;
 }
+
+/** The checkout data, or `null` outside the provider (a section rendered on its own). */
+export function useOptionalCheckoutData(): CheckoutDataContextValue | null {
+  return useContext(CheckoutDataContext) ?? null;
+}

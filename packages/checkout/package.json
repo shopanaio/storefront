@@ -59,6 +59,7 @@
     "@ant-design/icons": "^6.1.0",
     "@apollo/client": "^4.0.0",
     "@shopana/storefront": "^0.1.0",
+    "@shopana/storefront-analytics": "^0.1.0",
     "@shopana/storefront-auth": "^0.1.0",
     "@shopana/storefront-sdk": "^0.1.0",
     "@shopana/storefront-ui": "^0.1.0",
@@ -87,6 +88,7 @@
   "devDependencies": {
     "@ant-design/icons": "^6.1.0",
     "@graphql-codegen/cli": "^6.1.0",
+    "@shopana/storefront-analytics": "0.1.0",
     "@shopana/storefront-auth": "0.1.0",
     "@shopana/storefront-ui": "0.1.0",
     "@testing-library/dom": "10.4.0",

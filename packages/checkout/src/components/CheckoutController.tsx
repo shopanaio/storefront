@@ -13,6 +13,7 @@ import { onCheckoutEvent, CheckoutEvent } from '#checkout/state/checkoutBus';
 import type { OrderAcceptedEvent } from '#checkout/state/checkoutBus';
 import { PaymentSdkHost } from '#checkout/components/result/PaymentSdkHost';
 import { clearCustomerInputs } from '#checkout/sections/delivery/customerInputStorage';
+import { useCheckoutTracking } from '#checkout/hooks/useCheckoutTracking';
 
 export function CheckoutController({
   checkoutId,
@@ -29,6 +30,8 @@ export function CheckoutController({
   useCheckoutLifecycle(checkoutId);
   // A placement refused for the account state: claim the checkout, or ask to sign in
   useAccountRecovery();
+  // GA4: begin_checkout, completed sections, blocked submits
+  useCheckoutTracking(checkoutId);
   const phase = usePlacementPhase();
 
   // Only an accepted order lets the host clear the cart (decision 1.6)

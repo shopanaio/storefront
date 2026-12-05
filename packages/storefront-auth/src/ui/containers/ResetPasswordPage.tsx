@@ -1,10 +1,13 @@
 'use client';
 
+import { useAnalytics } from '@shopana/storefront-analytics';
+import { isAuthError } from '../../core/AuthError';
 import {
   clearPasswordResetLink,
   readPasswordResetLink,
 } from '../../core/links';
 import { useAuth } from '../../react/useAuth';
+import { useLoginStepView } from '../common/analytics';
 import { useLocationLink } from '../common/useLocationLink';
 import { AuthIntlProvider } from '../i18n/AuthIntlProvider';
 import { ResetPasswordScreen } from '../screens/ResetPasswordScreen';
@@ -51,6 +54,11 @@ const ResetPasswordContent = ({
     clearPasswordResetLink,
     search
   );
+  const analytics = useAnalytics();
+  // The form of the new password; a spent or invalid link is not a step of it.
+  useLoginStepView(
+    link && 'token' in link && auth.status !== 'loading' ? 'reset' : null
+  );
 
   if (link === undefined || auth.status === 'loading') return <PageLoading />;
 
@@ -70,8 +78,17 @@ const ResetPasswordContent = ({
       pending={auth.isPending}
       error={auth.error}
       onSubmit={(password) => {
-        if (link && 'token' in link)
-          void auth.password.reset({ token: link.token, password });
+        if (!link || !('token' in link)) return;
+        void auth.password
+          .reset({ token: link.token, password })
+          .then((outcome) =>
+            isAuthError(outcome)
+              ? analytics.track('login_error', {
+                  step: 'reset',
+                  error_code: outcome.code,
+                })
+              : analytics.track('password_reset_complete')
+          );
       }}
       onSignIn={onSignIn}
       onRequestNewLink={onRequestNewLink}

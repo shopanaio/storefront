@@ -2,3 +2,7 @@
 	path = vendor/carrier-api
 	url = git@github.com:shopanaio/carrier-api.git
 	branch = shopana-internal
+[submodule "vendor/ga"]
+	path = vendor/ga
+	url = git@github.com:zaytra-labs/ga.git
+	branch = shopana-internal

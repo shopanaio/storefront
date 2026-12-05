@@ -291,6 +291,10 @@ terraform -chdir=deploy/terraform/environments/stage apply release.tfplan
 Тема получает access token через свой `/auth/token`, добавляет его к запросам агента,
 а confidential client secret и refresh token остаются на сервере.
 
+`NEXT_PUBLIC_GA_MEASUREMENT_ID` включает GA4 витрины (`@shopana/storefront-analytics`); без него
+gtag.js не загружается. `NEXT_PUBLIC_GA_DEBUG=true` помечает события для DebugView — только для
+stage, у которого свой GA4 property.
+
 Все настройки подключения — runtime-конфигурация: `NEXT_PUBLIC_*`, OAuth client credentials
 и session secret задаются в `server-env.json`. Публичная часть передаётся браузеру в SSR HTML,
 остальные значения остаются серверными. Смена ключа или URL не требует нового билда.

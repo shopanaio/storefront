@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from 'react';
 import { useSessionStatus } from '@shopana/storefront-sdk/modules/session/react';
 import type { SignInScreen } from '../core/types';
+import { useSocialSignInTracking } from './socialSignIn';
 
 /**
  * Actions that need a signed-in buyer (add to the wishlist, answer a question, open the
@@ -119,6 +120,8 @@ export interface AuthSignInRequest {
    * the host shows it as `screens.intro` of `AuthFlow`. None when not given.
    */
   intro?: string;
+  /** `key` of the action that asks for it (`product-wishlist:<id>`), e.g. for analytics. */
+  key?: string;
 }
 
 interface AuthActionContextValue {
@@ -130,7 +133,8 @@ const AuthActionContext = createContext<AuthActionContextValue | null>(null);
 /**
  * Opens the sign-in for the actions under it (`useAuthAction`): the store's dialog, a page of
  * its own. The sign-in dialog of this package (`AuthDialog`) drops the pending action when the
- * buyer closes it; a sign-in of its own calls `discardPendingAuthAction` for that.
+ * buyer closes it; a sign-in of its own calls `discardPendingAuthAction` for that. Mounted for
+ * the whole page, it also sends the `login` event of a social sign-in the page returned from.
  */
 export const AuthActionProvider = ({
   requestSignIn,
@@ -139,6 +143,7 @@ export const AuthActionProvider = ({
   requestSignIn: (request: AuthSignInRequest) => void;
   children: ReactNode;
 }) => {
+  useSocialSignInTracking();
   const requestRef = useRef(requestSignIn);
   useLayoutEffect(() => {
     requestRef.current = requestSignIn;
@@ -209,7 +214,7 @@ export function useAuthAction<Payload extends AuthActionPayload = undefined>(
           `useAuthAction("${key}"): no AuthActionProvider opens the sign-in.`
         );
       }
-      context?.requestSignIn({ screen, intro });
+      context?.requestSignIn({ screen, intro, key });
     },
     [status, guest, key, screen, intro, context]
   );

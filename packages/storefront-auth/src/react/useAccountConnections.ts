@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAnalytics } from '@shopana/storefront-analytics';
 import { AuthError } from '../core/AuthError';
 import { clearConnectionResult, readConnectionResult } from '../core/links';
 import type { AccountConnections, ConnectionResult } from '../core/types';
@@ -39,6 +40,7 @@ export function useAccountConnections(): UseAccountConnectionsResult {
   const [result, setResult] = useState<ConnectionResult | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<AuthError | null>(null);
+  const analytics = useAnalytics();
 
   const load = useCallback(async () => {
     try {
@@ -61,9 +63,15 @@ export function useAccountConnections(): UseAccountConnectionsResult {
     const returned = readConnectionResult();
     if (returned) {
       setResult(returned);
+      // Read once: removed from the address bar, so a second run of the effect skips it.
       clearConnectionResult();
+      if (returned.linked) {
+        analytics.track('account_link', { provider: returned.provider });
+      }
     }
     void load();
+    // The result of the address is read once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   // Linking leaves the page pending; back from the provider it may come from the bfcache.

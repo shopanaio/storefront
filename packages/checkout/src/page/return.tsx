@@ -26,6 +26,11 @@ import { CheckoutResult } from '#checkout/components/result/CheckoutResult';
 import { PaymentPendingScreen } from '#checkout/components/result/PaymentPendingScreen';
 import { PlacementScreen } from '#checkout/components/result/PlacementScreen';
 import { placementErrorMessageKey } from '#checkout/components/result/placementMessages';
+import {
+  trackPaymentFailed,
+  trackPurchase,
+  useCheckoutAnalytics,
+} from '#checkout/analytics';
 
 type ReturnView = PlacementPhase | { name: 'loading' };
 
@@ -65,13 +70,26 @@ const CheckoutReturn = ({
   const readPlacement = useReadPlacement();
   const cleanup = useDefaultCartCleanup();
   const { cartId, loaded, error: cartError } = useCartId();
+  const analytics = useCheckoutAnalytics();
   const [view, setView] = useState<ReturnView>({ name: 'loading' });
   const startedRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const paramsRef = useRef<ReturnParams | null>(null);
-  const latest = useRef({ cartId, cleanup, readPlacement, onOrderAccepted });
+  const latest = useRef({
+    cartId,
+    cleanup,
+    readPlacement,
+    onOrderAccepted,
+    analytics,
+  });
   useEffect(() => {
-    latest.current = { cartId, cleanup, readPlacement, onOrderAccepted };
+    latest.current = {
+      cartId,
+      cleanup,
+      readPlacement,
+      onOrderAccepted,
+      analytics,
+    };
   });
 
   // Runs once, when the cart cookie is known (a failed cart load keeps it); polling stops only
@@ -89,6 +107,7 @@ const CheckoutReturn = ({
     const attempt = journal.read(params.checkoutId);
     const locator = resolveRecoveryLocator(params, attempt);
     if (!locator) {
+      latest.current.analytics.exception('CHECKOUT_PLACEMENT_NOT_FOUND');
       setView({ name: 'rejected', code: 'CHECKOUT_PLACEMENT_NOT_FOUND' });
       return;
     }
@@ -111,6 +130,11 @@ const CheckoutReturn = ({
           // A read by the token alone does not name the checkout; the URL does.
           const checkoutId =
             attempt?.checkoutId ?? result.checkoutId ?? params.checkoutId;
+          // Lines come from the snapshot the checkout kept when the order was placed.
+          trackPurchase(latest.current.analytics, {
+            checkoutId,
+            orderId: outcome.orderId,
+          });
           // Only the cart this order was placed from is cleared (decision 1.6).
           if (checkoutId && checkoutId === latest.current.cartId) {
             latest.current.cleanup(checkoutId);
@@ -122,9 +146,16 @@ const CheckoutReturn = ({
             });
           }
         }
+        if (outcome.kind === 'payment-failed') {
+          trackPaymentFailed(latest.current.analytics, outcome.failure);
+        }
+        if (outcome.kind === 'rejected') {
+          latest.current.analytics.exception(outcome.code);
+        }
         setView(phaseForOutcome(outcome, 'recover'));
       },
       onMissing: () => {
+        latest.current.analytics.exception('CHECKOUT_PLACEMENT_NOT_FOUND');
         setView({ name: 'rejected', code: 'CHECKOUT_PLACEMENT_NOT_FOUND' });
       },
     });

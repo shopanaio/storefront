@@ -54,6 +54,15 @@ import type {
 } from '#checkout/state/placement/types';
 import type { CurrencyCode } from '#checkout/graphql/operations';
 import { logError } from '@shopana/storefront-sdk/utils/logger';
+import {
+  analyticsFieldName,
+  checkoutAnalyticsSnapshot,
+  rememberOrderSnapshot,
+  trackPaymentFailed,
+  trackPurchase,
+  useCheckoutAnalytics,
+} from '#checkout/analytics';
+import { issueSection } from '#checkout/state/issueSections';
 
 /**
  * Drives order placement in the checkout (plan, stage 1): sends `placeOrder` with the journal's
@@ -76,6 +85,7 @@ export function usePlacementController(checkoutId: string | null) {
   const returnPath = useCheckoutTheme().useCheckoutReturnPath();
   const setPhase = usePlacementStore((state) => state.setPhase);
   const refetchLoyaltyAccount = useRefetchLoyaltyAccount();
+  const analytics = useCheckoutAnalytics();
   /** The checkout of the latest render: its earning estimate goes to the result screen. */
   const checkoutRef = useRef(checkout);
   useEffect(() => {
@@ -141,6 +151,12 @@ export function usePlacementController(checkoutId: string | null) {
         void refetchLoyaltyAccount();
       }
       if (outcome.kind === 'accepted') {
+        // The earliest point where both the order ID and its lines are known.
+        trackPurchase(
+          analytics,
+          { checkoutId: attempt.checkoutId, orderId: outcome.orderId },
+          checkoutRef.current
+        );
         void emitCheckoutEvent(CheckoutEvent.OrderAccepted, {
           checkoutId: attempt.checkoutId,
           orderId: outcome.orderId,
@@ -148,8 +164,38 @@ export function usePlacementController(checkoutId: string | null) {
           status: outcome.status,
         });
       }
+      if (outcome.kind === 'payment-failed') {
+        trackPaymentFailed(analytics, outcome.failure);
+      }
       if (outcome.kind === 'redirect' && context === 'submit') {
+        const shown = checkoutRef.current;
+        analytics.track('payment_redirect', {
+          provider:
+            (shown?.id === attempt.checkoutId
+              ? shown.payment.selection.method?.provider.code
+              : null) ?? 'unknown',
+        });
         window.location.assign(outcome.url);
+      }
+      if (outcome.kind === 'rejected') {
+        // Field errors of the API are validation errors (field names only); the rest ends the
+        // attempt with an error code.
+        const fieldErrors = result.userErrors.filter(
+          (error) => error.field.length > 0
+        );
+        if (fieldErrors.length) {
+          fieldErrors.forEach((error) =>
+            analytics.track('checkout_validation_error', {
+              section:
+                issueSection({ field: error.field, lineId: null }) ??
+                undefined,
+              field: analyticsFieldName(error.field),
+              error_code: error.code,
+            })
+          );
+        } else {
+          analytics.exception(outcome.code);
+        }
       }
       if (
         outcome.kind === 'rejected' &&
@@ -178,7 +224,7 @@ export function usePlacementController(checkoutId: string | null) {
         focusAnchor(TERMS_ANCHOR);
       }
     },
-    [isActive, setPhase, refetchCheckout, refetchLoyaltyAccount]
+    [isActive, setPhase, refetchCheckout, refetchLoyaltyAccount, analytics]
   );
 
   const poll = useCallback(
@@ -286,7 +332,26 @@ export function usePlacementController(checkoutId: string | null) {
       const resend =
         current?.state === 'sent' &&
         current.resultRevision === checkout.resultRevision;
-      if (!resend && !checkoutReadiness(checkout, Date.now()).canPlace) {
+      const readiness = checkoutReadiness(checkout, Date.now());
+      if (!resend && !readiness.canPlace) {
+        // Blocking issues of the API, by field name and code.
+        const blocking = readiness.blocking.map(({ code, field, lineId }) => ({
+          code,
+          field,
+          lineId,
+        }));
+        if (!blocking.length) {
+          blocking.push({ code: 'CHECKOUT_NOT_READY', field: [], lineId: null });
+        }
+        blocking.forEach((issue) =>
+          analytics.track('checkout_validation_error', {
+            section: issueSection(issue) ?? undefined,
+            field: issue.field.length
+              ? analyticsFieldName(issue.field)
+              : undefined,
+            error_code: issue.code,
+          })
+        );
         return;
       }
       // The terms checkbox is checked here first; the server checks it again.
@@ -299,6 +364,11 @@ export function usePlacementController(checkoutId: string | null) {
       ) {
         useTermsStore.getState().require(termsKey);
         focusAnchor(TERMS_ANCHOR);
+        analytics.track('checkout_validation_error', {
+          section: 'terms',
+          field: 'termsAccepted',
+          error_code: TERMS_NOT_ACCEPTED_CODE,
+        });
         return;
       }
       let returnUrl: string;
@@ -340,10 +410,18 @@ export function usePlacementController(checkoutId: string | null) {
               disclosuresVersion: checkout.disclosures?.version ?? null,
             }),
       });
+      // What the order is, for `purchase` on the result screen or the provider's return page.
+      const snapshot = checkoutAnalyticsSnapshot(checkout);
+      rememberOrderSnapshot(checkout.id, snapshot);
+      analytics.track('order_submit', {
+        payment_type: snapshot.paymentType ?? undefined,
+        value: Number(shownTotal.amount),
+        currency: shownTotal.currencyCode,
+      });
       await send(attempt, 'submit');
     });
     return () => off();
-  }, [checkout, poll, returnPath, send, setPhase]);
+  }, [checkout, poll, returnPath, send, setPhase, analytics]);
 
   // The checkout is already placed. A placement of this checkout is followed to its result; an
   // unanswered request of this browser is resent with its key, since the placement may be its

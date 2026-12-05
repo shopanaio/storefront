@@ -13,6 +13,7 @@ import { FloatingLabelInput } from '@shopana/storefront-ui';
 import { formatMoney } from '#checkout/ui/Money';
 import type { Checkout } from '#checkout/types/entity';
 import type { RedemptionRequest } from '../selection';
+import { useCheckoutAnalytics } from '#checkout/analytics';
 import { usePointsLabel } from '../format';
 import {
   checkRedemptionInput,
@@ -60,6 +61,7 @@ export const RedemptionPart = ({
   const t = useTranslations('Checkout');
   const { styles } = useStyles();
   const { setLoyaltyRedemption } = useCheckoutApi();
+  const analytics = useCheckoutAnalytics();
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const selected = orderTooSmall ? null : (redemption?.source ?? failedSource);
@@ -75,13 +77,30 @@ export const RedemptionPart = ({
       try {
         await setLoyaltyRedemption(request);
         setEditing(false);
+        if (request) {
+          // What the buyer asked for; `null` points or amount is the most the order allows.
+          analytics.track('loyalty_points_apply', {
+            points:
+              request.source === 'POINTS' && request.points !== null
+                ? Number(request.points)
+                : undefined,
+            value:
+              request.source === 'STORE_CREDIT' && request.amount !== null
+                ? Number(request.amount)
+                : undefined,
+            loyalty_source: request.source,
+            maximum:
+              (request.source === 'POINTS' ? request.points : request.amount) ===
+              null,
+          });
+        }
       } catch {
         // The banner reports the failure; the block shows the checkout as it is.
       } finally {
         setBusy(false);
       }
     },
-    [setLoyaltyRedemption]
+    [setLoyaltyRedemption, analytics]
   );
   const chooseMaximum = (source: Checkout.LoyaltySource) =>
     choose(

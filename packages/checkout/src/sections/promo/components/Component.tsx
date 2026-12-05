@@ -20,6 +20,7 @@ import { useLoyaltyAccount } from '#checkout/hooks/useLoyaltyAccount/useLoyaltyA
 import { useConfirm } from '#checkout/ui/useConfirm';
 import { SectionIssues } from '#checkout/components/notices/SectionIssues';
 import { SectionId } from '#checkout/state/interface';
+import { useCheckoutAnalytics } from '#checkout/analytics';
 import {
   isPromoEntered,
   promoErrorCode,
@@ -50,6 +51,7 @@ export const PromoSectionView = ({ data }: PromoSectionViewProps) => {
     account?.rewards.find((reward) => reward.id === rewardId)?.voucherCode ??
     null;
   const confirm = useConfirm();
+  const analytics = useCheckoutAnalytics();
   const codes = useMemo(() => data?.codes ?? [], [data?.codes]);
 
   const code = usePromoDraft((state) => state.code);
@@ -75,12 +77,19 @@ export const PromoSectionView = ({ data }: PromoSectionViewProps) => {
       // The code is listed with its state; the field is free for the next one.
       await addPromoCode({ code: value });
       setCode('');
+      analytics.track('promo_code_apply', { coupon: value, result: 'applied' });
     } catch (failure) {
-      setError(t(promoErrorMessageKey(promoErrorCode(failure))));
+      const errorCode = promoErrorCode(failure);
+      setError(t(promoErrorMessageKey(errorCode)));
+      analytics.track('promo_code_apply', {
+        coupon: value,
+        result: 'rejected',
+        error_code: errorCode ?? undefined,
+      });
     } finally {
       setApplying(false);
     }
-  }, [code, codes, applying, addPromoCode, setCode, t]);
+  }, [code, codes, applying, addPromoCode, setCode, t, analytics]);
 
   const handleRemove = useCallback(
     async (promoCode: string) => {
@@ -110,11 +119,20 @@ export const PromoSectionView = ({ data }: PromoSectionViewProps) => {
         } else {
           await removePromoCode({ code: promoCode });
         }
+        analytics.track('promo_code_remove', { coupon: promoCode });
       } catch (failure) {
         setError(t(promoErrorMessageKey(promoErrorCode(failure))));
       }
     },
-    [removePromoCode, setLoyaltyReward, rewardId, rewardCode, t, confirm]
+    [
+      removePromoCode,
+      setLoyaltyReward,
+      rewardId,
+      rewardCode,
+      t,
+      confirm,
+      analytics,
+    ]
   );
 
   return (

@@ -81,7 +81,10 @@ describe('useAuthAction', () => {
     act(() => result.current('variant-1'));
 
     expect(handler).not.toHaveBeenCalled();
-    expect(requestSignIn).toHaveBeenCalledWith({ screen: 'signUp' });
+    expect(requestSignIn).toHaveBeenCalledWith({
+      screen: 'signUp',
+      key: 'wishlist-add:p1',
+    });
 
     signIn(() => rerender({ actionKey: 'wishlist-add:p1' }));
 

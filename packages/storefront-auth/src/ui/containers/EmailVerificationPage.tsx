@@ -1,11 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import { useAnalytics } from '@shopana/storefront-analytics';
+import { isAuthError } from '../../core/AuthError';
 import {
   clearEmailVerificationLink,
   readEmailVerificationLink,
 } from '../../core/links';
 import { useAuth } from '../../react/useAuth';
+import { useLoginStepView } from '../common/analytics';
 import { useLocationLink } from '../common/useLocationLink';
 import { useLocalizedAuthPaths } from '../hooks/useLocalizedAuthPaths';
 import { AuthIntlProvider } from '../i18n/AuthIntlProvider';
@@ -57,6 +60,8 @@ const EmailVerificationContent = ({
     search
   );
   const [draft, setDraft] = useState<AuthDraft>(() => draftOf());
+  const analytics = useAnalytics();
+  useLoginStepView(link === undefined ? null : 'email_verification');
 
   if (link === undefined) return <PageLoading />;
 
@@ -72,7 +77,16 @@ const EmailVerificationContent = ({
       pending={auth.isPending}
       error={auth.error}
       onResend={(target) =>
-        void auth.emailVerification.resend(target, { verifyPath })
+        void auth.emailVerification
+          .resend(target, { verifyPath })
+          .then((outcome) => {
+            if (isAuthError(outcome)) {
+              analytics.track('login_error', {
+                step: 'email_verification',
+                error_code: outcome.code,
+              });
+            }
+          })
       }
       onSignIn={onSignIn}
     />

@@ -102,8 +102,14 @@ export interface UseAuthResult {
   emailOtp: OtpActions;
   phoneOtp: OtpActions;
   social: {
-    /** Leaves for the provider; the buyer returns to `returnTo` (the current page) signed in. */
-    start(provider: string, options?: { returnTo?: string }): Promise<void>;
+    /**
+     * Leaves for the provider; the buyer returns to `returnTo` (the current page) signed in.
+     * Resolves only when the provider page could not be opened, to the error (also `error`).
+     */
+    start(
+      provider: string,
+      options?: { returnTo?: string }
+    ): Promise<AuthError | void>;
   };
   /** Back to the method forms, e.g. to change the email a code was sent to. */
   reset(): void;
@@ -299,7 +305,11 @@ export function useAuth(): UseAuthResult {
   const social = useMemo(
     () => ({
       start: async (provider: string, options: { returnTo?: string } = {}) => {
-        await run(() => client.startSocial({ provider, ...options }), {});
+        const outcome = await run(
+          () => client.startSocial({ provider, ...options }),
+          {}
+        );
+        return outcome instanceof AuthError ? outcome : undefined;
       },
     }),
     [client, run]

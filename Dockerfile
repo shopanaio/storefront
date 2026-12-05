@@ -13,6 +13,7 @@ ENV NODE_ENV=production
 # The static site is no part of the image: the coordinator (theme-static) renders it with this
 # build into the bucket of the environment.
 RUN yarn build:carrier && \
+    yarn build:ga && \
     NODE_OPTIONS="$BUILD_NODE_OPTIONS" STOREFRONT_THEME="$STOREFRONT_THEME" yarn build && \
     rm -rf "themes/$STOREFRONT_THEME/.runtime/build/static" && \
     test -f "themes/$STOREFRONT_THEME/.runtime/build/server/index.js"
@@ -29,7 +30,7 @@ RUN --mount=type=bind,from=production-dependencies,source=/app,target=/workspace
 set -eu
 mkdir -p /runtime
 cd /workspace
-find packages vendor/carrier-api \
+find packages vendor/carrier-api vendor/ga \
     -type d -name node_modules -prune -exec cp -a --parents '{}' /runtime/ \; \
     -o -type d -name dist -prune -exec cp -a --parents '{}' /runtime/ \; \
     -o -type f -name package.json -exec cp -a --parents '{}' /runtime/ \;

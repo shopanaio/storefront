@@ -7,7 +7,8 @@
       "packages/*",
       "themes/*",
       "mockServer",
-      "vendor/carrier-api"
+      "vendor/carrier-api",
+      "vendor/ga"
     ]
   },
   "scripts": {
@@ -29,7 +30,8 @@
     "format": "prettier --write .",
     "lint": "eslint .",
     "build:carrier": "cd vendor/carrier-api/packages/novaposhta-api-client && rm -rf dist && ../../../../node_modules/.bin/esbuild src/index.ts --bundle --platform=neutral --format=esm --target=es2020 --outfile=dist/index.js && ../../../../node_modules/.bin/tsc --emitDeclarationOnly && cd ../novaposhta-transport-fetch && rm -rf dist && ../../../../node_modules/.bin/tsc -p tsconfig.json",
-    "build:packages": "yarn build:carrier && yarn workspace @shopana/brand-sdk build && yarn workspace @shopana/storefront-sdk build && yarn workspace @shopana/storefront-ui build && yarn workspace @shopana/storefront-auth build && yarn workspace @shopana/storefront build && yarn workspace @shopana/storefront-modal-stack build && yarn workspace @shopana/checkout build",
+    "build:ga": "cd vendor/ga && rm -rf dist && ../../node_modules/.bin/tsc -p tsconfig.json && node ../../scripts/fix-esm-imports.mjs dist",
+    "build:packages": "yarn build:carrier && yarn build:ga && yarn workspace @shopana/brand-sdk build && yarn workspace @shopana/storefront-sdk build && yarn workspace @shopana/storefront-ui build && yarn workspace @shopana/storefront-analytics build && yarn workspace @shopana/storefront-auth build && yarn workspace @shopana/storefront build && yarn workspace @shopana/storefront-modal-stack build && yarn workspace @shopana/checkout build",
     "typecheck": "yarn build:packages && node ./scripts/typecheck.mjs",
     "test": "yarn workspace @shopana/storefront-sdk test && yarn workspace @shopana/storefront-ui test && yarn workspace @shopana/storefront-modal-stack test && yarn workspace @shopana/storefront-auth test && yarn workspace @shopana/checkout test && yarn workspace @shopana/storefront test && yarn workspace @shopana/mock-server test"
   },

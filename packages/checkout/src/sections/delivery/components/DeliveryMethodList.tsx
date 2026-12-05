@@ -42,6 +42,11 @@ import {
 } from '../shipments';
 import { ShipmentQuote } from './ShipmentQuote';
 import { logError } from '@shopana/storefront-sdk/utils/logger';
+import {
+  shippingTier,
+  useCheckoutAnalytics,
+  useCheckoutAnalyticsSnapshot,
+} from '#checkout/analytics';
 
 /** Pause in typing after which an edited customer input is saved. */
 const SAVE_DELAY_MS = 600;
@@ -154,6 +159,8 @@ export const DeliveryMethodList = ({
   const { selectDeliveryMethod, updateShippingMethod } = useCheckoutApi();
   const remember = useCustomerInputStore((state) => state.remember);
   const markSynced = useCustomerInputStore((state) => state.markSynced);
+  const analytics = useCheckoutAnalytics();
+  const analyticsSnapshot = useCheckoutAnalyticsSnapshot();
 
   const serverKey = useMemo(() => commonSelectionKey(groups), [groups]);
   const resetKey = useMemo(
@@ -330,6 +337,18 @@ export const DeliveryMethodList = ({
           !isGroupChanged(result.reason)
         );
       });
+      // The method is chosen once the API selected it in at least one shipment.
+      const chosen = selected.find(
+        (_, index) => results[index]?.status === 'fulfilled'
+      );
+      const snapshot = chosen ? analyticsSnapshot() : null;
+      if (chosen && snapshot) {
+        analytics.addShippingInfo(snapshot.items, {
+          shippingTier: shippingTier(chosen.method.provider, chosen.method.code),
+          value: snapshot.value,
+          coupon: snapshot.coupon,
+        });
+      }
       setGroupChangedKey(reasons.some(isGroupChanged) ? key : null);
       setFailedSelect(
         failed.length
@@ -338,7 +357,14 @@ export const DeliveryMethodList = ({
       );
       setPendingKey(null);
     },
-    [selectDeliveryMethod, remember, markSynced, recordSent]
+    [
+      selectDeliveryMethod,
+      remember,
+      markSynced,
+      recordSent,
+      analytics,
+      analyticsSnapshot,
+    ]
   );
 
   const handleSelectMethod = useCallback(

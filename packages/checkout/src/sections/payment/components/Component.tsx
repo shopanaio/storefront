@@ -14,6 +14,10 @@ import type { PaymentFormData, PaymentMethod } from '../types';
 import { ProviderMethod, ProviderModuleType } from '#checkout/vendors/types';
 import { useCheckoutApi } from '#checkout/context/CheckoutApiContext';
 import { logError } from '@shopana/storefront-sdk/utils/logger';
+import {
+  useCheckoutAnalytics,
+  useCheckoutAnalyticsSnapshot,
+} from '#checkout/analytics';
 
 /**
  * View component for the payment section.
@@ -36,6 +40,8 @@ export const PaymentSectionView = ({ data }: PaymentSectionViewProps) => {
     resetReason,
   } = data ?? {};
   const { selectPaymentMethod } = useCheckoutApi();
+  const analytics = useCheckoutAnalytics();
+  const analyticsSnapshot = useCheckoutAnalyticsSnapshot();
 
   /**
    * The method the buyer picked while its save is on the way. Answers to other changes of
@@ -70,6 +76,14 @@ export const PaymentSectionView = ({ data }: PaymentSectionViewProps) => {
           methodHandle: method.handle,
           customerInput: selected.data as object | undefined,
         });
+        const snapshot = analyticsSnapshot();
+        if (snapshot) {
+          analytics.addPaymentInfo(snapshot.items, {
+            paymentType: method.code,
+            value: snapshot.value,
+            coupon: snapshot.coupon,
+          });
+        }
       } catch (error) {
         logError('Failed to select payment method', {
           error,
@@ -81,7 +95,7 @@ export const PaymentSectionView = ({ data }: PaymentSectionViewProps) => {
         }
       }
     },
-    [selectPaymentMethod, paymentMethods]
+    [selectPaymentMethod, paymentMethods, analytics, analyticsSnapshot]
   );
 
   return (

@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AuthInlineHandle } from '@shopana/storefront-auth/ui';
+import { useAnalytics } from '@shopana/storefront-analytics';
 import { CheckoutSignInContext } from '#checkout/context/CheckoutSignInContext';
 import type { CheckoutSignInValue } from '#checkout/context/CheckoutSignInContext';
 import { useCheckoutTheme } from '#checkout/theme';
@@ -41,6 +42,20 @@ export const CheckoutSignInProvider = ({
     }
   }, [required, dialog]);
   const close = useCallback(() => setOpen(false), []);
+
+  // A sign-in prompt of the checkout: the required inline form once, the dialog each opening.
+  const analytics = useAnalytics();
+  const inlineTrackedRef = useRef(false);
+  useEffect(() => {
+    if (!required || inlineTrackedRef.current) return;
+    inlineTrackedRef.current = true;
+    analytics.track('login_prompt_view', { trigger: 'checkout', placement: 'checkout' });
+  }, [required, analytics]);
+  useEffect(() => {
+    if (dialog && open) {
+      analytics.track('login_prompt_view', { trigger: 'checkout', placement: 'checkout' });
+    }
+  }, [dialog, open, analytics]);
 
   const value = useMemo<CheckoutSignInValue>(
     () => ({ required, requestSignIn, inlineRef }),
